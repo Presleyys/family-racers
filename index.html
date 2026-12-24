@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Family Racers</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A cheerful kart racing game for the whole family. Open it on a computer or TV, then drive with the keyboard or use your phones as controllers.">
+<style>
+html,body{margin:0;height:100%;background:#0b2239;overflow:hidden;font-family:-apple-system,system-ui,sans-serif}
+canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
+#panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#card{pointer-events:auto;background:#fffffff2;border-radius:2vw;padding:1.6vw 3vw;text-align:center;box-shadow:0 1vw 4vw #0008;min-width:40vw;max-height:94vh;box-sizing:border-box}
+h1{margin:0 0 .8vw;font-size:3.2vw;color:#d81b60}
+p{font-size:1.4vw;margin:.6vw}
+img{width:11.5vw}
+img.face{width:2.7vw;height:2.7vw;display:block;margin:-.1vw 0}
+h2{margin:.2vw 0 .4vw;font-size:1.5vw;color:#455a64}
+h1 small{font-size:2.4vw;margin-left:1vw}
+.cols{display:flex;justify-content:center;align-items:center;gap:2.4vw}
+.cols p{font-size:1.05vw}
+#card.results .cols{align-items:flex-start}
+.racers{min-height:7vw;margin:.6vw 0}
+.racer{display:inline-flex;flex-direction:column;align-items:center;position:relative;width:6.6vw;margin:.25vw;border-radius:1vw;color:#fff;font-weight:700;font-size:1vw;padding-bottom:.35vw;text-shadow:0 1px 3px #000a;vertical-align:top}
+.racer img.face{width:5.2vw;height:5.2vw;background:#fff6;border-radius:.8vw;margin:.4vw 0 .2vw}
+.racer>b{font-size:3.4vw;line-height:5.8vw}
+.racer button{position:absolute;right:.2vw;top:.2vw;margin:0;padding:.15vw .45vw;font-size:1.1vw;border-radius:.6vw}
+.teams{display:flex;gap:1vw;justify-content:center}
+.teams>div{border:.3vw solid;border-radius:1.2vw;padding:.3vw .6vw;min-width:15vw}
+button.pick{font-size:1.15vw;padding:.6vw 1vw;margin:.35vw .2vw;border:.25vw solid transparent}
+button.pick.on{background:#ffe082;border-color:#f9a825}
+.small{font-size:1.05vw;margin:0;color:#546e7a}
+#panel.podium{align-items:flex-end}
+#card.podium{padding:.8vw 1.4vw;margin-bottom:1.4vw;border-radius:1.4vw}
+#card.podium .chip{font-size:1.2vw}
+.chip{display:inline-block;margin:.3vw;padding:.4vw 1vw;border-radius:2vw;color:#fff;font-weight:700;font-size:1.4vw;text-shadow:0 1px 3px #000a}
+button{font-size:1.4vw;font-weight:700;margin:.5vw;padding:.7vw 1.6vw;border:0;border-radius:1vw;background:#cfd8dc;cursor:pointer}
+button.map{position:relative;width:8.6vw;height:6.9vw;margin:.25vw;padding:.5vw .3vw;font-size:1vw;vertical-align:top;border:.25vw solid transparent}
+button.map span{display:block;font-size:2.4vw}
+button.map i{position:absolute;left:.3vw;top:.2vw;width:1.5vw;line-height:1.5vw;border-radius:50%;background:#d81b60;color:#fff;font-style:normal;font-size:1vw}
+button.map.later{background:#fff3cd}
+button.map.on{background:#ffe082;border-color:#f9a825}
+button.go{background:#2e7d32;color:#fff}
+button.look.on{background:#c5cae9;border-color:#3949ab}
+.best{font-size:1.05vw;margin:.2vw 0;color:#37474f}
+.rec{background:#ffd23f;color:#5d3a00;border-radius:.6vw;padding:.1vw .5vw;font-size:.95vw;font-weight:800;white-space:nowrap}
+#card.awards{width:82vw;max-height:96vh;padding:1.2vw 2vw;background:linear-gradient(#fff8e1f7,#ffecb3f7)}
+.awards{display:flex;flex-wrap:wrap;justify-content:center;gap:1vw;margin:.8vw auto}
+.award{position:relative;width:23vw;box-sizing:border-box;border-radius:1.4vw;padding:.7vw;color:#fff;text-shadow:0 1px 4px #000b;animation:pop .5s backwards cubic-bezier(.2,1.6,.4,1)}
+.award>b{display:block;font-size:3.6vw;line-height:1.15}
+.award h2{color:#fff;font-size:1.9vw;margin:.2vw 0}
+.award p{font-size:1.2vw;margin:.2vw}
+.award .who{display:flex;align-items:center;justify-content:center;gap:.7vw;font-weight:800;font-size:1.5vw}
+.award img.face{width:4vw;height:4vw;background:#fff6;border-radius:.8vw}
+@keyframes pop{from{transform:scale(0) rotate(-12deg)}}
+table{margin:auto;font-size:1.5vw;border-spacing:.7vw .1vw;text-align:left}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.where{max-width:15vw;margin:auto;overflow-wrap:anywhere;font-size:.85vw!important}
+.typist{font-size:1.2vw;font-weight:700;color:#37474f}
+button.keys{background:#3949ab;color:#fff}
+dialog{border:0;border-radius:1.4vw;padding:1.6vw 2.4vw;text-align:center;box-shadow:0 1vw 4vw #0008;font-size:max(1.3vw,15px)}
+dialog::backdrop{background:#0b2239a0}
+dialog h2{font-size:1.4em}
+dialog input[type=text]{font:inherit;font-weight:700;padding:.5em;border:2px solid #90a4ae;border-radius:.5em;text-align:center;width:11em}
+dialog label{display:block;margin:.8em}
+dialog button{font-size:1em}
+dialog table{font-size:1em;margin:.6em auto}
+dialog td:last-child{text-align:left;font-weight:400}
+dialog.in .new{display:none}
+kbd{display:inline-block;min-width:1em;padding:.1em .45em;border:1px solid #90a4ae;border-bottom-width:3px;border-radius:.35em;background:#eceff1;font:inherit;font-weight:700;text-align:center}
+#small{display:none;position:fixed;inset:0;z-index:5;background:#0d2a4a;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+#small h1{font-size:30px;color:#fff}
+#small p{font-size:18px;margin:0;max-width:24em;line-height:1.4}
+#small a,#small button{font-size:19px;font-weight:800;border-radius:16px;padding:14px 24px;color:#fff;background:#2e7d32;text-decoration:none;margin:0}
+#small button{background:#ffffff26}
+</style></head><body>
+<canvas id="gl"></canvas><canvas id="hud"></canvas>
+<div id="panel"><div id="card"><h1>🏁 Family Racers</h1><p>Loading the karts and tracks…</p></div></div>
+<dialog id="ask"><form method="dialog">
+  <h2>⌨️ Play with the keyboard</h2>
+  <label class="new">Your name<br><input type="text" id="name" maxlength="10" autocomplete="off"></label>
+  <label class="new"><input type="checkbox" id="kid"> Kid mode: easier steering, and you never fall off</label>
+  <p>Your kart drives itself forward.</p>
+  <table>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd></td><td>Steer</td></tr>
+    <tr><td><kbd>Space</kbd></td><td>Hold in a bend to drift, let go for a boost. In the air: a trick</td></tr>
+    <tr><td><kbd>Enter</kbd> or <kbd>E</kbd></td><td>Use your item</td></tr>
+    <tr><td><kbd>↓</kbd> or <kbd>S</kbd></td><td>Brake</td></tr>
+  </table>
+  <button class="go new" value="join">Join the race</button><button value="cancel" formnovalidate>Close</button>
+</form></dialog>
+<div id="small"><h1>🏁 Family Racers</h1><p>This page is the big screen. Open it on a computer or a TV, then use this phone as your controller.</p><a href="join.html">Join a room</a><button onclick="this.parentNode.style.display='none'">Show the big screen here anyway</button></div>
+<script>if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600) document.getElementById('small').style.display = 'flex';</script>
+<script src="lib/three.min.js"></script><script src="lib/GLTFLoader.js"></script><script src="lib/qrcode.js"></script><script src="content.js"></script><script src="link.js"></script><script src="view3d.js"></script><script src="sound.js"></script><script type="module" src="tv.js"></script>
+</body></html>

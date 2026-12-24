@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Family Racers</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d2a4a;color:#fff;font-family:-apple-system,system-ui,sans-serif;touch-action:none}
+#join,#pad{height:100%;display:flex;flex-direction:column}
+#join{align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
+input{font-size:24px;padding:12px;border-radius:12px;border:0;text-align:center;width:min(300px,90%);-webkit-user-select:text;user-select:text}
+button{border:0;border-radius:18px;font-weight:800;color:#fff;background:#2e7d32;font-size:24px;padding:14px 28px;touch-action:none}
+#top{padding:12px;text-align:center;font-size:24px;font-weight:800;text-shadow:0 1px 4px #000}
+#menu{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:10px}
+#menu button{font-size:20px;padding:13px 18px;width:min(340px,92%);background:#0d2a4acc}
+#menu #me{display:flex;align-items:center;justify-content:center;gap:14px;padding:8px 18px}
+#me img,#me b{width:84px;height:84px;line-height:84px;font-size:52px}
+#looks{display:flex;gap:10px;width:min(340px,92%)}
+#menu #looks button{flex:1;width:auto;padding:13px 6px;font-size:18px}
+#award{width:min(340px,92%);background:#0d2a4acc;border-radius:18px;padding:16px;text-align:center;font-size:20px}
+#award b{display:block;font-size:72px;line-height:1.15}
+#award strong{display:block;font-size:26px;margin-bottom:6px}
+#menu #start{background:#2e7d32;font-size:26px}
+#choose{position:fixed;inset:0;background:#0d2a4a;display:flex;flex-direction:column;padding:10px;z-index:5}
+#choose h2{margin:6px 0 10px;text-align:center;font-size:24px}
+#grid{flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:1fr;gap:8px;min-height:0}
+#grid button{padding:4px;font-size:14px;background:#2b4a6b;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:0;border:4px solid transparent}
+#grid button.mine{border-color:#ffd23f}
+#grid button:disabled{opacity:.35}
+#grid img{flex:1;min-height:0;max-width:100%;object-fit:contain}
+#grid b{font-size:44px;line-height:1.3}
+#choose>button{margin-top:10px}
+#keys{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:.45fr 1fr 1.2fr;gap:10px;padding:10px}
+#keys button{font-size:32px;background:#37536f}
+#keys button.on{filter:brightness(1.7)}
+#item small{display:block;white-space:nowrap;font-size:16px;opacity:.85;margin-top:4px}
+#item.ready{box-shadow:inset 0 0 0 5px #ffd23f}
+#drift{background:#1565c0!important}
+#drift.c1{background:#00acc1!important}#drift.c2{background:#fb8c00!important}#drift.air{background:#8e24aa!important}
+#steer{grid-column:1/3;position:relative;overflow:hidden;border-radius:18px;background:#0d2a4acc;touch-action:none}
+#steer span{position:absolute;top:50%;font-size:40px;line-height:1;margin-top:-20px;opacity:.45;pointer-events:none}
+#rail{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
+#rail:before{content:'';position:absolute;left:-90px;width:180px;top:-5px;height:10px;border-radius:5px;background:#ffffff40}
+#knob{position:absolute;left:-42px;top:-42px;width:84px;height:84px;border-radius:50%;background:#fff;box-shadow:0 3px 12px #0008}
+#steer.on #knob{background:#ffe082}
+#brake{grid-column:1/3}
+#item{background:#c62828!important}
+@media (orientation:landscape){#keys{grid-template-columns:1.2fr 1.2fr 1fr 1fr;grid-template-rows:.4fr 1fr}
+  #steer{grid-column:1/3;grid-row:1/3}#brake{grid-column:3/5;grid-row:1}#item{grid-column:3;grid-row:2}#drift{grid-column:4;grid-row:2}
+  #top{padding:6px;font-size:20px}#menu{flex-flow:row wrap;align-content:center}#menu button{width:min(300px,46%);padding:10px}#looks{width:min(300px,46%)}#menu #looks button{padding:10px 4px}#award{padding:6px}#award b{font-size:48px}#me img,#me b{width:56px;height:56px;line-height:56px;font-size:38px}#menu #me{padding:2px 14px}
+  #grid{grid-template-columns:repeat(5,1fr)}#choose{padding:6px}#choose h2{margin:0 0 6px;font-size:20px}#choose>button{padding:6px;margin-top:6px}}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="join"><h1>🏁 Family Racers</h1><input id="room" maxlength="6" placeholder="Room code" autocomplete="off" autocapitalize="characters" hidden><input id="name" maxlength="10" placeholder="Your name" autocomplete="off"><button id="ask">Kid mode: off</button><button id="go">Join</button><p id="msg"></p></div>
+<div id="pad" hidden>
+  <div id="top"></div>
+  <div id="menu"><div id="award" hidden></div><button id="me"></button><button id="map"></button><button id="mode"></button><button id="teams"></button><div id="looks"><button id="mirror"></button><button id="night"></button></div><button id="swap"></button><button id="easy"></button><button id="buzz"></button><button id="start"></button></div>
+  <div id="keys" hidden>
+    <button id="brake">⏬ Brake</button><button id="item">—</button><button id="drift">Drift</button>
+    <div id="steer"><span style="left:14px">◀</span><span style="right:14px">▶</span><div id="rail"><div id="knob"></div></div></div>
+  </div>
+</div>
+<div id="choose" hidden><h2>Choose your driver</h2><div id="grid"></div><button id="done">Done</button></div>
+<script src="content.js"></script><script src="link.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
+const id = store('sleigh-id') || Math.random().toString(36).slice(2) + Date.now();
+store('sleigh-id', id);
+$('name').value = store('sleigh-name') || '';
+let ws, name = null, phase = 'lobby', easy = store('sleigh-easy') === '1';
+const showEasy = () => [$('ask'), $('easy')].forEach(b => { b.textContent = 'Kid mode: ' + (easy ? 'on ⭐' : 'off'); b.style.background = easy ? '#f9a825' : ''; });
+const flipEasy = () => { easy = !easy; store('sleigh-easy', easy ? '1' : '0'); showEasy(); send({ t: 'easy', on: easy }); };
+const ICONS = { boost: '🚀 Boost', shield: '🛡️ Shield', giant: '💪 Giant', pie: '🥧 Pie', paint: '🎨 Paint' };
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const joining = () => ({ t: 'join', id, name, easy, driver: store('racer-driver') });
+const input = { steer: 0, brake: false };
+let changed = false;
+const sendInput = () => { changed = false; send({ t: 'input', steer: input.steer, brake: input.brake }); };
+setInterval(() => changed && sendInput(), 33);
+
+// Follow one finger on an element. Older tablets have no pointer events, so fall back to touch events.
+function press(el, down, move, up) {
+  let finger = null;
+  const start = (id, x) => { finger = id; el.classList.add('on'); down(x); };
+  const end = () => { if (finger === null) return; finger = null; el.classList.remove('on'); up(); };
+  if (window.PointerEvent) {
+    el.addEventListener('pointerdown', e => { e.preventDefault(); if (finger !== null) return;
+      try { el.setPointerCapture(e.pointerId); } catch {} start(e.pointerId, e.clientX); });
+    el.addEventListener('pointermove', e => { if (e.pointerId === finger) move(e.clientX); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, e => { if (e.pointerId === finger) end(); }));
+  } else {
+    const mine = e => [...e.changedTouches].find(t => t.identifier === finger);
+    el.addEventListener('touchstart', e => { e.preventDefault(); if (finger === null) start(e.changedTouches[0].identifier, e.changedTouches[0].clientX); }, { passive: false });
+    el.addEventListener('touchmove', e => { e.preventDefault(); const t = mine(e); if (t) move(t.clientX); }, { passive: false });
+    ['touchend', 'touchcancel'].forEach(n => el.addEventListener(n, e => { if (mine(e)) end(); }));
+  }
+  return end;
+}
+
+// ---- Choosing a driver. If a picture is missing there is a little emoji instead. ----
+let drivers = DRIVERS, driver = store('racer-driver'), colour = '#e53935', taken = {}, seen = '', chosen = false;
+const face = (d, big) => { const box = document.createElement('span'), img = new Image(); box.style.cssText = 'display:contents'; img.src = 'driver-pictures/' + d.id + '-' + colour.slice(1) + '.png';
+  img.onerror = () => { const b = document.createElement('b'); b.textContent = d.icon; if (img.parentNode) img.parentNode.replaceChild(b, img); }; box.appendChild(img); return box; };
+function showDrivers() {
+  const now = JSON.stringify([driver, colour, taken, drivers.length]); if (now === seen) return; seen = now;
+  const mine = drivers.find(d => d.id === driver); $('me').hidden = !mine; $('me').textContent = ''; $('grid').textContent = '';
+  if (mine) { $('me').appendChild(face(mine)); $('me').appendChild(document.createTextNode(mine.name + ' ▸')); }
+  drivers.forEach(d => { const b = document.createElement('button'); b.appendChild(face(d)); b.appendChild(document.createTextNode(taken[d.id] ? taken[d.id] + ' has this' : d.name));
+    b.disabled = !!taken[d.id]; b.className = d.id === driver ? 'mine' : ''; b.onclick = () => { store('racer-driver', d.id); send({ t: 'driver', id: d.id }); }; $('grid').appendChild(b); });
+}
+$('me').onclick = () => { seen = ''; showDrivers(); $('choose').hidden = false; };
+$('done').onclick = () => { $('choose').hidden = true; };
+
+// ---- Vibration. iPhones and iPads don't let web pages do this, so the button is hidden there. Times are milliseconds: buzz, pause, buzz... ----
+const BUZZ = { box: [25], land: [45], trick: [30, 40, 60], wall: [50], bump: [60], shield: [30, 30, 30], crash: [110], hit: [90, 40, 140], fall: [200] };
+let buzzing = store('racer-buzz') !== '0';
+const buzz = kind => { if (buzzing && navigator.vibrate && BUZZ[kind]) navigator.vibrate(BUZZ[kind]); };
+const showBuzz = () => { $('buzz').textContent = 'Vibration: ' + (buzzing ? 'on 📳' : 'off'); };
+$('buzz').onclick = () => { buzzing = !buzzing; store('racer-buzz', buzzing ? '1' : '0'); showBuzz(); if (navigator.vibrate) navigator.vibrate(buzzing ? 60 : 0); }; showBuzz();
+
+let retry, room = location.hash.slice(1).toUpperCase(); // the room code comes from the square code on the TV, or people type it in
+$('room').hidden = !!room;
+function connect() {
+  if (!room || ws && ws.readyState < 2) return;
+  const link = ws = Link.join(room); let found = false;
+  ws.onopen = () => { found = true; $('msg').textContent = ''; if (name) send(joining()); };
+  ws.onclose = () => { if (ws !== link) return; $('top').textContent = 'Reconnecting…'; if (!found) { $('room').hidden = false; $('room').value = room; if (name) $('msg').textContent = 'Can\'t reach that room yet. Is the game open on the TV, and is the code right? Trying again…'; } setTimeout(connect, 2000); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'wait') { $('join').hidden = false; $('pad').hidden = true; $('msg').textContent = m.why; clearTimeout(retry); retry = setTimeout(() => send(joining()), 2000); return; }
+    phase = m.phase;
+    $('join').hidden = true; $('pad').hidden = false;
+    document.body.style.background = m.colour;
+    const racing = phase === 'race' || phase === 'countdown', lobby = phase === 'lobby', th = n => n + ([, 'st', 'nd', 'rd'][n] || 'th'), plus = m.cup || m.teams ? ` +${m.gained} points` : '';
+    colour = m.colour; driver = m.driver; taken = m.taken || {};
+    $('top').textContent = lobby ? `${m.name}, you're in!` : phase === 'results' ? `${m.name}: you came ${th(m.place)}!${plus}${m.record ? ' 🏅 New record!' : ''}` : phase === 'awards' ? `${m.name}, you win…` : phase === 'podium' ? `${m.name}: ${th(m.rank)} in the Grand Prix with ${m.points} points!`
+      : m.finished !== null ? `🏁 Finished ${th(m.place)}!` : phase === 'countdown' ? (m.twist ? `🎲 ${m.twist[0]} ${m.twist[1]}!` : m.cup ? `Race ${m.cup.race} of ${m.cup.of}: ${m.map}` : 'Get ready…') : `Place ${m.place} · Lap ${m.lap}/${m.laps}`;
+    if ($('keys').hidden === racing) { letGoSteer(); letGoBrake(); letGoDrift(); $('keys').hidden = !racing; $('menu').hidden = racing; }
+    if (lobby) { showDrivers(); if (!chosen && drivers.length) { chosen = true; $('choose').hidden = false; } } else $('choose').hidden = true;
+    ['map', 'mode', 'teams', 'looks', 'easy'].forEach(k => { $(k).hidden = !lobby; }); $('buzz').hidden = !lobby || !navigator.vibrate; $('swap').hidden = !lobby || !m.teams; if (!lobby) $('me').hidden = true; else if (drivers.length) $('me').hidden = false;
+    $('map').textContent = m.map + ' ▸'; $('mode').textContent = { single: '🏁 Single race', short: '🏆 Grand Prix: 3 maps', full: '🏆 Grand Prix: 5 maps', mystery: '🎲 Mystery race' }[m.mode] + ' ▸'; if (m.mode === 'mystery') $('map').hidden = $('looks').hidden = true;
+    [['mirror', '🪞 Mirror', m.mirror], ['night', '🌙 Night', m.night]].forEach(l => { $(l[0]).textContent = l[1] + (l[2] ? ': on' : ': off'); $(l[0]).style.background = l[2] ? '#3949ab' : ''; });
+    $('award').hidden = !m.award; if (m.award && $('award').title !== m.award.title) { $('award').title = m.award.title; $('award').textContent = ''; [['b', m.award.icon], ['strong', m.award.title], ['span', m.award.text]].forEach(l => { const e = document.createElement(l[0]); e.textContent = l[1]; $('award').appendChild(e); }); }
+    if (!m.award) $('award').title = '';
+    $('teams').textContent = 'Teams: ' + (m.teams ? 'on' : 'off'); $('swap').textContent = 'You are a ' + (m.team ? 'Shark 🦈' : 'Lion 🦁') + ' ⇄';
+    $('start').textContent = lobby ? (m.mode === 'single' ? 'Start race' : m.mode === 'mystery' ? 'Start mystery race' : 'Start Grand Prix') : phase === 'podium' ? 'Finish' : phase === 'results' && m.more ? '🎖️ Silly awards' : !m.cup ? 'Race again' : m.cup.next ? 'Next: ' + m.cup.next : '🏆 See the podium';
+    $('item').textContent = m.roll ? '🎁 …' : !m.item ? '—' : m.itemName ? m.itemName.join(' ') : ICONS[m.item];
+    if (m.spare) { const next = document.createElement('small'); next.textContent = 'Next: ' + (m.spare === '?' ? '🎁' : m.spareName ? m.spareName.join(' ') : ICONS[m.spare]); $('item').appendChild(next); }
+    if (m.feel && racing && m.finished === null) buzz(m.feel);
+    $('item').classList.toggle('ready', !!m.item && !m.roll);
+    $('drift').textContent = m.air ? '🌀 Trick!' : m.charge ? 'Let go!' : 'Drift';
+    $('drift').className = ($('drift').classList.contains('on') ? 'on ' : '') + (m.air ? 'air' : 'c' + m.charge);
+  };
+}
+$('go').onclick = () => {
+  if (!$('room').hidden) { const typed = $('room').value.trim().toUpperCase(); if (typed.length !== 6) return $('room').focus(); if (typed !== room) { const old = ws; ws = null; room = typed; if (old) old.close(); history.replaceState(null, '', '#' + room); } }
+  name = $('name').value.trim(); if (!name) return $('name').focus();
+  if (!ws || ws.readyState !== 1) $('msg').textContent = 'Connecting…';
+  store('sleigh-name', name); $('name').blur();
+  if (ws && ws.readyState === 1) send(joining()); else connect();
+};
+$('start').onclick = () => send({ t: 'go', id: phase });
+$('mode').onclick = () => send({ t: 'nextmode' });
+['mirror', 'night'].forEach(k => { $(k).onclick = () => send({ t: 'look', id: k }); });
+$('teams').onclick = () => send({ t: 'teams' });
+$('swap').onclick = () => send({ t: 'swap' });
+const nothing = () => {};
+press($('item'), () => send({ t: 'item' }), nothing, nothing);
+const letGoDrift = press($('drift'), () => send({ t: 'action', down: true }), nothing, () => send({ t: 'action', down: false }));
+$('map').onclick = () => send({ t: 'nextmap' });
+$('ask').onclick = $('easy').onclick = flipEasy; showEasy();
+const letGoBrake = press($('brake'), () => { input.brake = true; sendInput(); }, nothing, () => { input.brake = false; sendInput(); });
+
+// Steering: wherever the thumb lands is "straight on", and sliding REACH pixels either way is full lock.
+// Landing near the left or right end of the pad steers that way at once.
+const REACH = 90;
+let middle = 0;
+function steerTo(x) {
+  if (x - middle > REACH) middle = x - REACH; // drag the middle along, so turning back is instant
+  if (middle - x > REACH) middle = x + REACH;
+  const box = $('steer').getBoundingClientRect(), s = (x - middle) / REACH;
+  input.steer = Math.abs(s) < 0.06 ? 0 : Math.round(s * 100) / 100; changed = true;
+  $('rail').style.transform = `translateX(${middle - box.left - box.width/2}px)`;
+  $('knob').style.transform = `translateX(${x - middle}px)`;
+}
+const letGoSteer = press($('steer'), x => {
+  const box = $('steer').getBoundingClientRect(), centre = box.left + box.width/2;
+  middle = Math.max(centre - box.width/4, Math.min(centre + box.width/4, x));
+  steerTo(x); sendInput();
+}, steerTo, () => { input.steer = 0; $('rail').style.transform = $('knob').style.transform = ''; sendInput(); });
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden) { letGoSteer(); letGoBrake(); letGoDrift(); } else if (name) connect(); });
+connect();
+</script></body></html>
