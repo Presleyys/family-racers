@@ -58,6 +58,7 @@ dialog{border:0;border-radius:1.4vw;padding:1.6vw 2.4vw;text-align:center;box-sh
 dialog::backdrop{background:#0b2239a0}
 dialog h2{font-size:1.4em}
 dialog input[type=text]{font:inherit;font-weight:700;padding:.5em;border:2px solid #90a4ae;border-radius:.5em;text-align:center;width:11em}
+dialog select{font:inherit;font-weight:700;padding:.45em;border:2px solid #90a4ae;border-radius:.5em;background:#fff;max-width:100%}
 dialog label{display:block;margin:.8em}
 dialog button{font-size:1em}
 dialog table{font-size:1em;margin:.6em auto}
@@ -75,7 +76,7 @@ kbd{display:inline-block;min-width:1em;padding:.1em .45em;border:1px solid #90a4
 <dialog id="ask"><form method="dialog">
   <h2>⌨️ Play with the keyboard</h2>
   <label class="new">Your name<br><input type="text" id="name" maxlength="10" autocomplete="off"></label>
-  <label class="new"><input type="checkbox" id="kid"> Kid mode: easier steering, and you never fall off</label>
+  <label class="new">Steering help<br><select id="help"><option value="0">Off: you do all the steering</option><option value="1">Some: leans into bends a little</option><option value="2">Lots: takes the bends, you choose your side</option></select></label>
   <p>Your kart drives itself forward.</p>
   <table>
     <tr><td><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd></td><td>Steer</td></tr>

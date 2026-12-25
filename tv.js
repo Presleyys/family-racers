@@ -20,7 +20,7 @@ const wake = () => { sound.wake(); setTimeout(() => { shown = ''; if (S) menu();
 const flipSound = () => { if (sound.ready) sound.toggle(); shown = ''; menu(); }; addEventListener('keydown', e => { if (e.code === 'KeyM' && !e.repeat && !typing(e)) flipSound(); }); // M turns it on and off
 function menu() {
   if (S.world !== map.world) return; // the next map is still loading
-  const key = JSON.stringify([S.phase, S.results, S.mode, S.teams, S.cup, S.mirror, S.night, S.phase === 'lobby' && S.record, S.awards, sound.on, sound.ready, S.link, S.room, S.typist, S.phase === 'lobby' && S.players.map(p => [p.name, p.colour, p.easy, p.driver, p.team])]);
+  const key = JSON.stringify([S.phase, S.results, S.mode, S.teams, S.cup, S.mirror, S.night, S.phase === 'lobby' && S.record, S.awards, sound.on, sound.ready, S.link, S.room, S.typist, (typist() || {}).help, S.phase === 'lobby' && S.players.map(p => [p.name, p.colour, p.help, p.driver, p.team])]);
   if (key === shown) return; shown = key;
   card.style.display = S.phase === 'lobby' || S.phase === 'results' || S.phase === 'awards' || S.phase === 'podium' ? '' : 'none'; $('panel').className = card.className = S.phase;
   if (S.phase === 'lobby') card.innerHTML = lobby();
@@ -30,9 +30,11 @@ function menu() {
 }
 const badge = r => S.teams ? TEAMS[r.team][0] + ' ' : '', mapOf = id => info.maps.find(m => m.id === id);
 const face = r => { const src = pictures[`${r.driver}-${r.colour.slice(1)}`]; return src ? `<img class="face" src="${src}" alt="">` : ''; };
+const typist = () => S.players.find(p => p.colour === S.typist);
+const helpButton = p => `<button class="pick${p.help ? ' on' : ''}" title="${['You do all the steering', 'Leans into bends a little for you', 'Takes the bends, you choose your side'][p.help]}" onclick="keyboard.nextHelp()">Steering help: ${['off', 'some ⭐', 'lots ⭐⭐'][p.help]}</button>`; // for the keyboard player
 function lobby() {
-  const tile = p => `<div class="racer" style="background:${p.colour}">${face(p) || '<b>🏎️</b>'}<span>${esc(p.name)}${p.bot ? ' 🤖' : p.easy ? ' ⭐' : ''}</span>${S.teams ? `<button onclick="send('swap', '${p.colour}')" title="Swap team">⇄</button>` : ''}</div>`;
-  const join = joining(), me = S.players.find(p => p.colour === S.typist), visits = S.cup ? S.cup.maps : [], on = (yes, extra = '') => `class="${extra}${yes ? ' on' : ''}"`;
+  const tile = p => `<div class="racer" style="background:${p.colour}">${face(p) || '<b>🏎️</b>'}<span>${esc(p.name)}${p.bot ? ' 🤖' : p.help ? ' ' + '⭐'.repeat(p.help) : ''}</span>${S.teams ? `<button onclick="send('swap', '${p.colour}')" title="Swap team">⇄</button>` : ''}</div>`;
+  const join = joining(), me = typist(), visits = S.cup ? S.cup.maps : [], on = (yes, extra = '') => `class="${extra}${yes ? ' on' : ''}"`;
   const row = S.teams ? `<div class="teams">${TEAMS.map(([icon, name, colour], n) => `<div style="border-color:${colour}"><h2>${icon}&nbsp; ${name}</h2>${S.players.filter(p => p.team === n).map(tile).join('')}</div>`).join('')}</div>` : S.players.map(tile).join('');
   return `<h1>🏁 Family Racers</h1><div class="cols"><div><img src="${join.picture}" alt="Join code"><p>${S.link === 'open' ? 'Scan to join with a phone' : S.link === 'wait' ? 'Getting ready for phones…' : 'Phones can\'t join right now.<br>Still trying…'}<br>Room code <b>${S.room}</b></p><p class="small where">${esc(join.url)}</p></div>
     <div><div>${info.maps.map((m, k) => { const n = visits.indexOf(m.id); return `${k === 5 ? '<br>' : ''}<button ${on(m.id === map.id, 'map' + (n > 0 ? ' later' : ''))} onclick="send('map', '${m.id}')">${n >= 0 ? `<i>${n + 1}</i>` : ''}<span>${m.icon}</span>${esc(m.name).replace('-8', '\u20118')}</button>`; }).join('')}</div>
@@ -40,11 +42,11 @@ function lobby() {
     <div><button ${on(S.mirror, 'pick look')} onclick="send('look', 'mirror')">🪞 Mirror: ${S.mirror ? 'on' : 'off'}</button><button ${on(S.night, 'pick look')} onclick="send('look', 'night')">🌙 Night: ${S.night ? 'on' : 'off'}</button><button class="pick" onclick="flipSound()">${!sound.ready ? '🔇 Click here for sound' : sound.on ? '🔊 Sound: on' : '🔇 Sound: off'}</button></div>
     <p class="best">${S.mode === 'mystery' ? 'A surprise map with a surprise twist!' : bests(S.record)}</p></div></div>
     <div class="racers">${row || '<p>Waiting for racers… up to 6 people, on phones or this keyboard</p>'}</div>
-    ${me ? `<div class="typist">⌨️ ${esc(me.name)} <button class="pick" onclick="keyboard.nextDriver()">${esc(info.drivers.find(d => d.id === me.driver).name)} ▸</button><button ${on(me.easy, 'pick')} onclick="keyboard.kid()">Kid mode: ${me.easy ? 'on ⭐' : 'off'}</button><button class="pick" onclick="askName()">Keys</button><button class="pick" onclick="keyboard.leave()">Leave</button></div>` : ''}
+    ${me ? `<div class="typist">⌨️ ${esc(me.name)} <button class="pick" onclick="keyboard.nextDriver()">${esc(info.drivers.find(d => d.id === me.driver).name)} ▸</button>${helpButton(me)}<button class="pick" onclick="askName()">Keys</button><button class="pick" onclick="keyboard.leave()">Leave</button></div>` : ''}
     ${me || S.players.filter(p => !p.bot).length >= 6 ? '' : '<button class="keys" onclick="askName()">⌨️ Play with the keyboard</button>'}<button onclick="send('bot')">+ Computer racer</button><button onclick="send('nobot')">− Computer racer</button>
     <button class="go" onclick="send('go', 'lobby')">Start ${S.cup ? 'Grand Prix' : 'race'}</button>${S.teams ? '<p class="small">Computer racers will even up the teams.</p>' : ''}`;
 }
-const lapText = s => s.toFixed(2) + 's', holder = r => `${esc(r.name)}${r.easy ? ' ⭐' : ''}`;
+const lapText = s => s.toFixed(2) + 's', holder = r => `${esc(r.name)}${r.help || r.easy ? ' ' + '⭐'.repeat(r.help || 2) : ''}`;
 const bests = r => !r.lap && !r.race ? 'No records on this map yet. Go and set one!' : `🏅 Family records &nbsp; ${[r.lap && `Best lap <b>${lapText(r.lap.time)}</b> ${holder(r.lap)}`, r.race && `Best race <b>${clockText(r.race.time)}</b> ${holder(r.race)}`].filter(x => x).join(' &nbsp;·&nbsp; ')}`;
 function onward() { // the button that carries on after a race
   const cup = S.cup, last = !cup || cup.race === cup.maps.length - 1, next = cup && !last && mapOf(cup.maps[cup.race + 1]), stop = next ? `<button onclick="send('lobby')">Stop the Grand Prix</button>` : '';
@@ -60,7 +62,7 @@ function results() {
   const race = `<table>${S.results.map((r, i) => `<tr><td>${medal(i)}</td>${who(r)}<td>${clockText(r.time)}${r.raceRecord ? ' <span class="rec">🏅 New record!</span>' : r.lapRecord ? ` <span class="rec">🏅 Best lap ${lapText(r.lap)}</span>` : ''}</td>${points ? `<td>+${r.gained}</td>` : ''}</tr>`).join('')}</table>`;
   const title = teams ? `${name(teams.raceWinner)} win${cup ? ' this race' : ''}! <small>${score(teams.race)}</small>` : cup ? `Race ${cup.race + 1} of ${cup.maps.length}: ${esc(map.name)}` : '🏆 Results';
   return `<h1>${title}</h1><div class="cols"><div>${cup ? '<h2>This race</h2>' : ''}${race}</div>${cup ? `<div><h2>Grand Prix so far${teams ? ` &nbsp; ${score(teams.total)}` : ''}</h2><table>${standings.map((r, i) => `<tr><td>${i + 1}</td>${who(r)}<td>${r.points}</td></tr>`).join('')}</table></div>` : ''}</div>
-    ${S.cup ? '' : `<p class="best">${S.twist ? S.twist[0] + ' ' + S.twist[1] + ' on ' + esc(map.name) : bests(S.record)}</p>`}${onward()}`;
+    ${S.cup ? '' : `<p class="best">${S.twist ? S.twist[0] + ' ' + S.twist[1] + ' on ' + esc(map.name) : bests(S.record)}</p>`}${typist() ? helpButton(typist()) : ''}${onward()}`;
 }
 
 // ---- The map from above ----
@@ -89,9 +91,12 @@ function drawMapPicture() {
   if (map.look.night) { b.globalCompositeOperation = 'multiply'; b.fillStyle = '#6f7fc0'; b.fillRect(0, 0, 1600, 900); }
   return c;
 }
+const minis = new Map();
 function drawMap(x, y, w, h, me) { // fits the map in a space and marks everyone on it
   const s = Math.min(w/1600, h/900), ox = x + (w - 1600*s)/2, oy = y + (h - 900*s)/2, z = map.zoom, big = Math.max(s, 0.3);
-  g.drawImage(mapPicture, ox, oy, 1600*s, 900*s);
+  const mw = Math.max(1, Math.round(1600*s)), mh = Math.max(1, Math.round(900*s)); let mini = minis.get(mw); // shrunk once, not in every frame
+  if (!mini) { if (minis.size > 6) minis.clear(); mini = document.createElement('canvas'); mini.width = mw; mini.height = mh; const b = mini.getContext('2d'); b.imageSmoothingQuality = 'high'; b.drawImage(mapPicture, 0, 0, mw, mh); minis.set(mw, mini); }
+  g.drawImage(mini, ox, oy);
   if (S.phase === 'lobby') return;
   [...S.players].sort((a, b) => (a === me) - (b === me) || b.bot - a.bot || b.place - a.place).forEach(p => { const px = ox + p.x/z*s, py = oy + p.y/z*s, r = (me ? (p === me ? 34 : 17) : p.bot ? 15 : 24)*big;
     g.beginPath(); g.arc(px, py, r, 0, 7); g.fillStyle = p.colour; g.fill(); g.lineWidth = r*0.28; g.strokeStyle = '#fff'; g.stroke();
@@ -112,21 +117,16 @@ function drawOverview(x, y, w, h) { // the spare box: map and running order
 
 // ---- One person's box ----
 const extra = new Map(); // per person: message and paint being shown
-function mirrorSpot(x, y, w, h) { // the rear-view mirror, top middle, in whole pixels
-  const u = Math.min(h/540, w/640), mw = Math.round(Math.min(300*u, w - 410*u)), mh = Math.round(mw*0.34); return [Math.round(x + (w - mw)/2), Math.round(y + 18*u), mw, mh];
-}
 const teamScore = () => [0, 1].map(n => S.players.reduce((t, p) => t + (p.team === n ? [10, 8, 6, 5, 4, 3, 2, 1][p.place - 1] : 0), 0)); // if the race ended now
 function drawBox(p, x, y, w, h, now, roomForMap) {
   const u = Math.min(h/540, w/640), e = extra.get(p.colour) || { notes: p.notes, until: 0, blobs: [], roll: 0 }; extra.set(p.colour, e);
   g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.textBaseline = 'middle'; g.textAlign = 'center';
-  { const [mx, my, mw, mh] = mirrorSpot(x, y, w, h), t = 6*u, r = 13*u; for (const [grow, colour] of [[t + 2.5*u, '#0b2239'], [t, p.colour]]) { // the mirror's frame, with rounded corners
-    g.fillStyle = colour; g.beginPath(); g.roundRect(mx - grow, my - grow, mw + grow*2, mh + grow*2, r + grow); g.roundRect(mx, my, mw, mh, r); g.fill('evenodd'); } }
   if (p.boost || p.slip) { // speed lines
     g.strokeStyle = p.boost ? '#ffffffb0' : '#ffffff60'; g.lineWidth = 3*u; g.beginPath();
     for (let k = 0; k < 26; k++) { const a = Math.random()*6.28, r = 0.62 + Math.random()*0.2; g.moveTo(x + w/2 + Math.cos(a)*w*r*0.75, y + h/2 + Math.sin(a)*h*r*0.75); g.lineTo(x + w/2 + Math.cos(a)*w*0.8, y + h/2 + Math.sin(a)*h*0.8); } g.stroke();
   }
   if (p.paint > 0) { // paint on the screen
-    if (!e.blobs.length) for (let k = 0; k < 7; k++) e.blobs.push({ x: k ? 0.12 + Math.random()*0.76 : 0.47 + Math.random()*0.06, y: k ? 0.08 + Math.random()*0.6 : 0.1, r: k ? 0.07 + Math.random()*0.1 : 0.14, /* the first one always covers the mirror */ c: ['#ff4f9a', '#7e57ff', '#19c37d', '#ffb300'][k % 4], n: Math.random()*9 });
+    if (!e.blobs.length) for (let k = 0; k < 7; k++) e.blobs.push({ x: 0.12 + Math.random()*0.76, y: 0.08 + Math.random()*0.6, r: 0.07 + Math.random()*0.1, c: ['#ff4f9a', '#7e57ff', '#19c37d', '#ffb300'][k % 4], n: Math.random()*9 });
     g.globalAlpha = Math.min(1, p.paint)*0.93;
     e.blobs.forEach(b => { const bx = x + b.x*w, by = y + b.y*h + (5 - p.paint)*h*0.018, r = b.r*h; g.fillStyle = b.c; g.beginPath(); g.arc(bx, by, r, 0, 7); g.fill();
       for (let k = 0; k < 7; k++) { const a = k*0.9 + b.n; g.beginPath(); g.arc(bx + Math.cos(a)*r*1.05, by + Math.sin(a)*r*1.05, r*(0.2 + 0.12*Math.sin(k*5 + b.n)), 0, 7); g.fill(); } g.fillRect(bx - r*0.12, by, r*0.24, r*1.7); });
@@ -148,7 +148,7 @@ function drawBox(p, x, y, w, h, now, roomForMap) {
   g.textAlign = 'right'; const pc = ['#ffd23f', '#e3ecf5', '#ffb074'][p.place - 1] || '#ffffff'; g.font = `italic 900 ${46*u}px system-ui`; const tw = g.measureText(th(p.place)).width; text(th(p.place), x + w - 16*u, y + h - 34*u, pc);
   g.font = `italic 900 ${108*u}px system-ui`; text(String(p.place), x + w - 20*u - tw, y + h - 60*u, pc);
   g.textAlign = 'center';
-  if (p.warn) { g.font = `900 ${32*u}px system-ui`; if (now % 400 < 260) text('🥧 Pie coming!', x + w/2, y + 118*u, '#ffd23f'); }
+  if (p.warn) { g.font = `900 ${32*u}px system-ui`; if (now % 400 < 260) text('🥧 Pie coming!', x + w/2, y + 70*u, '#ffd23f'); }
   if (p.notes !== e.notes) { e.notes = p.notes; e.until = now + 1700; }
   if (now < e.until && S.phase === 'race' && p.finished === null) { g.font = `900 ${34*u}px system-ui`; text(p.note, x + w/2, y + h*0.36); }
   if (p.finished !== null && S.phase === 'race') { g.font = `900 ${64*u}px system-ui`; text(`${p.place}${th(p.place)}!`, x + w/2, y + h*0.34, pc); g.font = `800 ${34*u}px system-ui`; text(clockText(p.finished), x + w/2, y + h*0.34 + 56*u); }
@@ -162,37 +162,44 @@ function drawBox(p, x, y, w, h, now, roomForMap) {
 }
 
 // ---- Every frame ----
-let last = performance.now(), quality = 1, width = 0, height = 0, turn = 0; // turn: with 4 or more people, half the mirrors are redrawn in each frame
+let last = performance.now(), quality = 1, width = 0, height = 0, beat = 0;
 let showRate = false, rate = 60;
 addEventListener('keydown', e => { if (e.code === 'KeyF' && !typing(e)) showRate = !showRate; }); // F shows frames per second
-const pace = { time: 0, frames: 0, before: null, done: false };
-function adjust(dt) { // every 3 seconds: if it is running slowly, try a less sharp picture, and keep that only if it helps
-  if (pace.done || document.visibilityState !== 'visible') return;
-  pace.time += dt; pace.frames++; if (pace.time < 3) return;
+// If races run slowly, the picture gets a little simpler, one step at a time: [sharpness, how far little things are drawn]
+const STEPS = [[1, 1], [0.88, 0.8], [0.76, 0.7], [0.65, 0.6], [0.55, 0.5]], pace = { step: 0, time: 0, frames: 0, before: 0, from: 0, tries: 0, done: false };
+const setStep = n => { pace.step = n; quality = STEPS[n][0]; };
+function adjust(dt) { // looks every 2 seconds of racing. If two steps in a row don't help, the screen is simply a slow one (some TVs only show 30 pictures a second), so it goes back to how it was
+  if (pace.done || document.visibilityState !== 'visible' || S.phase !== 'race') { pace.time = pace.frames = 0; return; }
+  pace.time += dt; pace.frames++; if (pace.time < 2) return;
   const each = pace.time/pace.frames; pace.time = pace.frames = 0;
-  if (pace.before && each > pace.before*0.88) { quality = Math.min(1, quality + 0.2); pace.done = true; return; }
-  pace.before = null; if (each > 0.024 && quality > 0.5) { pace.before = each; quality -= 0.2; }
+  if (pace.before) { if (each < pace.before*0.93) { pace.before = pace.tries = 0; } else if (++pace.tries >= 2) { setStep(pace.from); pace.done = true; return; } }
+  if (each < 0.0215) { pace.before = pace.tries = 0; return; }
+  if (pace.step === STEPS.length - 1) { pace.done = true; return; }
+  if (!pace.before) { pace.before = each; pace.from = pace.step; } setStep(pace.step + 1);
 }
 function fit() { // sharp enough for a TV, and turns itself down if the Mac struggles
   const w = Math.round(Math.min(innerWidth*devicePixelRatio, 1920) * quality), h = Math.round(w*innerHeight/innerWidth);
-  if (w !== width || h !== height) { width = w; height = h; view.size(w, h); hud.width = w; hud.height = h; }
+  if (w === width && h === height) return false;
+  width = w; height = h; view.size(w, h); hud.width = w; hud.height = h; return true;
 }
 function frame(now) {
   requestAnimationFrame(frame); news(advance()); if (!innerWidth) return;
   if (S.world !== map.world) { loadMap(); return; }
   const dt = Math.min(0.1, (now - last)/1000); last = now; rate += (1/Math.max(dt, 0.001) - rate)*0.05;
   drawScreen(now, dt);
-  if (showRate) { g.font = `800 ${height*0.03}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; text(`${Math.round(rate)} fps · ${width} x ${height}`, width/2, height*0.97); }
+  if (showRate && (beat % 2 === 0 || S.phase !== 'race')) { g.font = `800 ${height*0.03}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; text(`${Math.round(rate)} fps · ${width} x ${height}`, width/2, height*0.97); }
 }
 function drawScreen(now, dt) {
   adjust(dt);
-  fit(); view.update(S, dt); g.clearRect(0, 0, width, height);
+  const resized = fit(); view.update(S, dt); const redraw = ++beat % 2 === 0 || resized || S.phase !== 'race'; if (redraw) g.clearRect(0, 0, width, height); // names, laps and the map are drawn in every second frame, which is plenty
   const people = S.players.filter(p => !p.bot), n = people.length;
+  if (S.phase === 'lobby' || S.phase === 'countdown') view.warm(); // does nothing unless there are new karts
   if (S.phase === 'lobby') return view.orbit(0, 0, width, height);
   if (S.phase === 'podium') return drawPodium(now, dt);
   if (!n) return drawOverview(0, 0, width, height); // only computer racers: just the map
-  const cols = n === 1 ? 1 : n <= 4 ? 2 : 3, rows = n <= 2 ? 1 : 2, w = Math.floor(width/cols), h = Math.floor(height/rows), spare = cols*rows > n; turn++;
-  people.forEach((p, i) => { const x = (i % cols)*w, y = Math.floor(i/cols)*h; view.behind(p, x, y, w, h, dt); view.mirrorView(p, ...mirrorSpot(x, y, w, h), n < 4 || (i + turn) % 2 === 0); drawBox(p, x, y, w, h, now, !spare); });
+  const cols = n === 1 ? 1 : n <= 4 ? 2 : 3, rows = n <= 2 ? 1 : 2, w = Math.floor(width/cols), h = Math.floor(height/rows), spare = cols*rows > n; view.see([4600, 4000, 3500, 3500, 3000, 3000][n - 1]*STEPS[pace.step][1]);
+  people.forEach((p, i) => { const x = (i % cols)*w, y = Math.floor(i/cols)*h; view.behind(p, x, y, w, h, dt); if (redraw) drawBox(p, x, y, w, h, now, !spare); });
+  if (!redraw) return;
   if (spare) drawOverview((n % cols)*w, Math.floor(n/cols)*h, w, h);
   if (S.news && S.phase === 'race') { // somebody has beaten the best lap
     if (newsShown.id !== S.news.id) newsShown = { id: S.news.id, until: now + 3500 };
@@ -201,8 +208,8 @@ function drawScreen(now, dt) {
 }
 // ---- The keyboard player's name and keys ----
 const ask = $('ask');
-function askName() { ask.classList.toggle('in', !!S.typist); $('name').value = keyboard.name(); $('kid').checked = keyboard.easy(); ask.showModal(); if (!S.typist) $('name').select(); }
-ask.addEventListener('close', () => { const name = $('name').value.trim(); if (ask.returnValue === 'join' && !S.typist) keyboard.join(name || 'Player', $('kid').checked); ask.returnValue = ''; });
+function askName() { ask.classList.toggle('in', !!S.typist); $('name').value = keyboard.name(); $('help').value = keyboard.help(); ask.showModal(); if (!S.typist) $('name').select(); }
+ask.addEventListener('close', () => { const name = $('name').value.trim(); if (ask.returnValue === 'join' && !S.typist) keyboard.join(name || 'Player', Number($('help').value)); ask.returnValue = ''; });
 Object.assign(window, { send, flipSound, keyboard, askName }); // for the buttons above
 
 let confetti = [], newsShown = { id: 0, until: 0 };
@@ -220,7 +227,7 @@ async function loadMap() { // also runs again whenever somebody picks another ma
     info = gameInfo(); models = models || await loadModels(info.models); map = info.map; mapPicture = drawMapPicture();
     if (view) view.dispose();
     const c = document.createElement('canvas'); $('gl').replaceWith(c); c.id = 'gl';
-    view = createView(c, map, models); view.hearJets(what => sound[what] && sound[what]()); width = height = 0; shown = ''; extra.clear(); if (S) menu();
+    view = createView(c, map, models); view.hearJets(what => sound[what] && sound[what]()); width = height = 0; shown = ''; extra.clear(); minis.clear(); pace.done = false; pace.before = pace.tries = 0; if (S) menu();
   } finally { loading = false; }
 }
 loadMap().then(() => {

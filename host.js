@@ -59,7 +59,7 @@ function arrive(ws) {
       me = game.players.find(p => p.id === m.id && !p.bot);
       if (!me) {
         if (game.phase !== 'lobby') return tell(ws, { t: 'wait', why: game.cup ? 'A Grand Prix is on. You will join when it ends.' : 'A race is on. You will join the next one.' });
-        me = game.addPlayer(m.id, String(m.name || 'Player').slice(0, 10), false, m.easy);
+        me = game.addPlayer(m.id, String(m.name || 'Player').slice(0, 10), false, m.help === undefined ? m.easy : m.help); // m.easy: a phone still showing the page from before steering help
         if (!me) return tell(ws, { t: 'wait', why: 'The race is full (6 people).' });
         game.pickDriver(me, m.driver);
       }
@@ -69,7 +69,7 @@ function arrive(ws) {
     if (m.t === 'input') { me.input.steer = Math.max(-1, Math.min(1, Number(m.steer) || 0)); me.input.brake = !!m.brake; }
     if (m.t === 'action') game.action(me, !!m.down);
     if (m.t === 'item') game.useItem(me);
-    if (m.t === 'easy') me.easy = !!m.on;
+    if (m.t === 'help') game.setHelp(me, m.level);
     if (m.t === 'driver') game.pickDriver(me, m.id);
     if (m.t === 'swap') game.swapTeam(me);
   };
@@ -81,7 +81,7 @@ function arrive(ws) {
 }
 function tellPhones() {
   phones.forEach((ws, p) => tell(ws, { t: 'me', map: `${game.map.icon} ${game.map.name}`, phase: game.phase, name: p.name, colour: p.colour, place: p.place, lap: game.lap(p), laps: game.map.laps,
-    item: p.item, itemName: game.map.items[p.item], roll: p.roll > 0, spare: p.spareRoll > 0 ? '?' : p.spare, spareName: game.map.items[p.spare], feel: p.feel, air: p.air && p.fall <= 0, charge: p.drift ? game.charged(p) : 0, easy: p.easy, finished: p.finished, driver: p.driver, mode: game.mode, teams: game.teams, team: p.team, gained: p.gained, points: p.points,
+    item: p.item, itemName: game.map.items[p.item], roll: p.roll > 0, spare: p.spareRoll > 0 ? '?' : p.spare, spareName: game.map.items[p.spare], feel: p.feel, air: p.air && p.fall <= 0, charge: p.drift ? game.charged(p) : 0, finished: p.finished, driver: p.driver, mode: game.mode, teams: game.teams, team: p.team, gained: p.gained, points: p.points,
     mirror: game.mirror, night: game.night, twist: TWISTS[game.twist] || null, more: !!game.awards, award: game.phase === 'awards' ? game.awards.find(a => a.colour === p.colour) : null, record: game.results ? game.results.find(r => r.colour === p.colour).raceRecord : false,
     cup: game.cup && { race: game.cup.race + 1, of: game.cup.maps.length, next: game.lastRace() ? null : MAPS[game.cup.maps[game.cup.race + 1]].name },
     rank: game.phase === 'podium' ? game.standings().indexOf(p) + 1 : 0, taken: game.phase === 'lobby' ? Object.fromEntries(game.players.filter(q => q !== p && !q.bot).map(q => [q.driver, q.name])) : null }) !== false && (p.feel = undefined));
@@ -93,15 +93,15 @@ const STEER_IN = 5, STEER_OUT = 10; // how quickly a held key turns the wheel, a
 let typist = null, wheel = 0; const held = new Set(); // held: the keys that are down now
 const pressed = what => [...held].some(code => KEYS[code] === what), racing = () => typist && ['countdown', 'race'].includes(game.phase);
 export const keyboard = {
-  name: () => store(localStorage, 'sleigh-name') || '', easy: () => store(localStorage, 'sleigh-easy') === '1',
+  name: () => store(localStorage, 'sleigh-name') || '', help: () => store(localStorage, 'racer-help') || (store(localStorage, 'sleigh-easy') === '1' ? '2' : '0'), // sleigh-easy: the old kid mode
   full: () => game.players.filter(p => !p.bot).length >= 6,
-  join(name, easy) {
+  join(name, help) {
     if (typist || game.phase !== 'lobby') return;
-    typist = game.addPlayer(Link.code(20), name.slice(0, 10), false, easy); if (!typist) return;
-    store(localStorage, 'sleigh-name', name); store(localStorage, 'sleigh-easy', easy ? '1' : '0'); game.pickDriver(typist, store(localStorage, 'racer-driver'));
+    typist = game.addPlayer(Link.code(20), name.slice(0, 10), false, help); if (!typist) return;
+    store(localStorage, 'sleigh-name', name); store(localStorage, 'racer-help', String(help)); game.pickDriver(typist, store(localStorage, 'racer-driver'));
   },
   leave() { if (typist && game.phase === 'lobby') { game.removePlayer(typist); typist = null; } },
-  kid() { if (typist) { typist.easy = !typist.easy; store(localStorage, 'sleigh-easy', typist.easy ? '1' : '0'); } },
+  nextHelp() { if (typist) { game.setHelp(typist, (typist.help + 1) % 3); store(localStorage, 'racer-help', String(typist.help)); } },
   nextDriver() { // the next one that no other person has
     if (!typist) return; const all = game.drivers, free = d => !game.players.some(p => p !== typist && !p.bot && p.driver === d), at = all.indexOf(typist.driver);
     for (let k = 1; k < all.length; k++) { const d = all[(at + k) % all.length]; if (free(d)) { game.pickDriver(typist, d); store(localStorage, 'racer-driver', d); return; } }

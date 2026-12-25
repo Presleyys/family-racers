@@ -6,6 +6,8 @@ const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a
 const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 const seeded = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
 
+const still = o => { o.updateMatrix(); o.matrixAutoUpdate = false; return o; }; // for things that never move, so their place isn't worked out again in every frame
+
 // Collects lots of simple coloured shapes into one mesh, which is much faster to draw
 class Batch {
   constructor() { this.pos = []; this.col = []; }
@@ -21,12 +23,13 @@ class Batch {
   mesh(material) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    this.pos = []; this.col = []; // the lists are only needed while building, and keeping them slows the browser down
     g.computeVertexNormals(); return new THREE.Mesh(g, material);
   }
   spread(material, size = 1500) { // the same, but as one mesh for each area of the map, so that a view only draws the areas it can see
     const areas = new Map(), P = this.pos, C = this.col;
     for (let i = 0; i < P.length; i += 9) { const key = Math.floor((P[i] + P[i+3] + P[i+6])/3/size) + ',' + Math.floor((P[i+2] + P[i+5] + P[i+8])/3/size); let b = areas.get(key); if (!b) areas.set(key, b = new Batch()); for (let k = i; k < i + 9; k++) { b.pos.push(P[k]); b.col.push(C[k]); } }
-    return [...areas.values()].map(b => b.mesh(material));
+    this.pos = []; this.col = []; return [...areas.values()].map(b => still(b.mesh(material)));
   }
 }
 const box = new THREE.BoxGeometry(1, 1, 1), ball = new THREE.IcosahedronGeometry(1, 1), blob = new THREE.IcosahedronGeometry(1, 2), tube = new THREE.CylinderGeometry(1, 1, 1, 10), cone = new THREE.ConeGeometry(1, 1, 8);
@@ -102,16 +105,16 @@ async function loadModels(files) {
 function archGap(model) { let gap = 1e9; const v = new THREE.Vector3(); model.traverse(o => { if (o.isMesh) for (let i = 0; i < o.geometry.attributes.position.count; i++) { v.fromBufferAttribute(o.geometry.attributes.position, i).applyMatrix4(o.matrixWorld); if (v.y < 110) gap = Math.min(gap, Math.abs(v.z)); } }); return Math.max(60, gap); }
 // Joins parts into one mesh with the colours baked in, and gives the "Paint" material the player's colour
 function bake(parts, paint, material, only = null) { // only: a test on the material's name
-  const pos = [], nor = [], col = [], v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  const pos = [], nor = [], col = [], idx = [], v = new THREE.Vector3(), nm = new THREE.Matrix3(); // idx: corners shared by several triangles are only worked out once
   for (const { from, at = [0, 0, 0] } of parts) {
     const back = new THREE.Matrix4().copy(from.matrixWorld).invert(), shift = new THREE.Matrix4().makeTranslation(...at);
     from.traverse(o => { if (!o.isMesh || only && !only(o.material.name)) return;
-      const m = shift.clone().multiply(back).multiply(o.matrixWorld), g = o.geometry, P = g.attributes.position, Q = g.attributes.normal, n = g.index ? g.index.count : P.count; nm.getNormalMatrix(m);
+      const m = shift.clone().multiply(back).multiply(o.matrixWorld), g = o.geometry, P = g.attributes.position, Q = g.attributes.normal, base = pos.length/3; nm.getNormalMatrix(m);
       const c = o.material.name.startsWith('Paint') ? paint : o.material.color.clone().convertLinearToSRGB(); // model files store linear colours
-      for (let i = 0; i < n; i++) { const k = g.index ? g.index.getX(i) : i;
-        v.fromBufferAttribute(P, k).applyMatrix4(m); pos.push(v.x, v.y, v.z); v.fromBufferAttribute(Q, k).applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); } });
+      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m); pos.push(v.x, v.y, v.z); v.fromBufferAttribute(Q, i).applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }
+      for (let i = 0, n = g.index ? g.index.count : P.count; i < n; i++) idx.push(base + (g.index ? g.index.getX(i) : i)); });
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
   return new THREE.Mesh(g, material);
 }
 
@@ -126,10 +129,10 @@ function driverPictures(chars, colours, size = 160) {
   renderer.dispose(); renderer.forceContextLoss(); return out;
 }
 
-// The same colours after dark. The land and road keep theirs, because dimmer lights do the rest.
+// The same colours after dark: a clear, moonlit night. It has to stay easy to see where the road goes, even on a TV that shows dark colours darker than they are
 function atNight(t) {
-  const [sky, glow] = t.land3d === 'none' ? ['#03020f', '#1c0f38'] : ['#050a1f', '#1b2c55'];
-  return { ...t, sky: [sky, glow], fog: '#' + mixC(hex(glow), hex(sky), 0.35).getHexString(), cloud: t.cloud && '#33456f', light: ['#8ea6e8', '#26304f', t.land3d === 'none' ? 0.55 : 0.5, '#a9bcff', 0.2] };
+  const space = t.land3d === 'none', [sky, glow] = space ? ['#0a0826', '#3a2272'] : ['#101c4a', '#4a66b4'];
+  return { ...t, sky: [sky, glow], fog: '#' + mixC(hex(glow), hex(sky), 0.3).getHexString(), cloud: t.cloud && '#5a72b8', light: ['#b4c6ff', '#5866a4', space ? 0.88 : 0.68, '#cfdcff', 0.36] };
 }
 function createView(canvas, map, models = { chars: {}, props: {} }) {
   const { night, fog, mirror } = map.look || {}, theme = night ? atNight(THEMES[map.theme]) : THEMES[map.theme], T = map.track, ALL = [...T, ...map.paths.slice(1).flatMap(p => p.track.slice(p.a + 1, p.a + p.len))], N = map.N, HALF = map.half, W = 1600*map.zoom, H = 900*map.zoom, mod = i => ((i % N) + N) % N;
@@ -137,7 +140,7 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   const col = {}; Object.keys(theme).filter(k => /^#/.test([].concat(theme[k])[0])).forEach(k => col[k] = Array.isArray(theme[k]) ? theme[k].filter(c => /^#/.test(c)).map(hex) : hex(theme[k]));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setScissorTest(true); renderer.autoClear = false;
-  const scene = new THREE.Scene(); scene.fog = fog ? new THREE.Fog(night ? '#1a2238' : '#cfd6db', 130, 1150) : new THREE.Fog(theme.fog, night ? 900 : 1400, night ? 4200 : 5200);
+  const scene = new THREE.Scene(); scene.fog = fog ? new THREE.Fog(night ? '#3a4874' : '#cfd6db', 130, 1150) : new THREE.Fog(theme.fog, night ? 1100 : 1400, night ? 4600 : 5200);
   scene.add(new THREE.HemisphereLight(...theme.light.slice(0, 3)));
   const sun = new THREE.DirectionalLight(...theme.light.slice(3)); sun.position.set(0.5, 1, 0.35); scene.add(sun);
   const flat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -149,6 +152,8 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   domeGeo.setAttribute('color', new THREE.Float32BufferAttribute(dc, 3));
   const dome = new THREE.Mesh(domeGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })); dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome);
 
+  const small = []; // little things, which are left out when they are too far away to matter
+  const TICK = { value: 0 }; // the time, for the parts that the graphics card moves by itself
   const glow = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, fog: false });
 
   // ---- Land and sea ----
@@ -175,8 +180,8 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     return h;
   };
   const land = new Batch(), cell = 75, rimW = canyon ? 750 : field ? 1250 : 300, nx = Math.ceil((W + rimW*2)/cell), nz = Math.ceil((H + rimW*2)/cell), grid = [];
-  if (solid) { for (let j = 0; j <= nz; j++) { grid.push([]); for (let i = 0; i <= nx; i++) { const x = i*cell - rimW, z = j*cell - rimW; grid[j].push([x, landHeight(x, z), z]); } }
   const paved = theme.flat ? ['hangarA', 'hangarB', 'fire', 'tower'].map(k => [...map.spots[k], 430]) : [];
+  if (solid) { for (let j = 0; j <= nz; j++) { grid.push([]); for (let i = 0; i <= nx; i++) { const x = i*cell - rimW, z = j*cell - rimW; grid[j].push([x, landHeight(x, z), z]); } }
   const landColour = (h, x, z) => { if (theme.flat) { const [d, p] = nearRoad(x, z), k = Math.max(1 - smooth(p.wall + 130, p.wall + 190, d), z > 2560 && z < 3700 && x > 1300 && x < W - 1300 ? 1 : 0, ...paved.map(([a, b, r]) => 1 - smooth(r, r + 60, Math.hypot(x - a, z - b)))); return mixC(mixC(col.land, C(0, 0, 0), 0.03 + Math.abs(Math.sin(x*0.013)*Math.cos(z*0.017))*0.06), col.sand, k); }
      if (canyon && (h > 40 || h < -30)) return strata[Math.floor(Math.abs(h)/38) % 4]; const [d] = nearRoad(x, z), wild = Math.sin(x*0.013)*Math.cos(z*0.017)*0.12; return mixC(mixC(col.sand, col.land, (theme.streets ? smooth(520, 760, d + wild*300) : smooth(200, 330, d + wild*300))*smooth(2, 14, h)), C(0, 0, 0), 0.03 + Math.abs(wild)*0.35); };
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -186,12 +191,18 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   scene.add(...land.spread(flat)); }
   let sea = null;
   if (solid) {
-    sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), new THREE.MeshLambertMaterial({ color: theme.sea, transparent: true, opacity: map.theme === 'beach' || map.theme === 'harbour' ? 0.86 : 0.96 })); sea.rotation.x = -Math.PI/2; sea.position.set(W/2, SEA, H/2); scene.add(sea);
+    sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), new THREE.MeshLambertMaterial({ color: theme.sea, transparent: true, opacity: map.theme === 'beach' || map.theme === 'harbour' ? 0.86 : 0.96 })); if (!theme.flat) sea.material.onBeforeCompile = k => { // ripples that drift and catch the light, fading out in the distance
+      k.uniforms.uT = TICK; k.uniforms.uShine = { value: hex(night ? '#8fb0ff' : '#ffffff').multiplyScalar(night ? 0.16 : 0.2) }; k.vertexShader = 'varying vec2 vSea;\n' + k.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSea = (modelMatrix*vec4(transformed, 1.0)).xz;');
+      k.fragmentShader = 'varying vec2 vSea; uniform float uT; uniform vec3 uShine;\n' + k.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 w = vSea*0.017; float r = sin(w.x + uT*0.7 + sin(w.y*1.3 + uT*0.5)*1.5)*sin(w.y*1.2 - uT*0.6 + sin(w.x*0.8 - uT*0.3)*1.6);
+        diffuseColor.rgb += uShine*(smoothstep(0.55, 0.8, r) + 0.5*smoothstep(0.6, 0.7, -r))*exp(-length(vViewPosition)/1700.0);`); };
+    sea.rotation.x = -Math.PI/2; sea.position.set(W/2, SEA, H/2); scene.add(sea);
     const deep = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), new THREE.MeshLambertMaterial({ color: theme.shallow })); deep.rotation.x = -Math.PI/2; deep.position.set(W/2, SEA - 45, H/2); scene.add(deep);
   }
 
   // ---- Road ----
-  const road = new Batch(), paint = new Batch(), wood = col.wood, orange = map.theme === 'space' ? [hex('#ffd23f'), hex('#ff7ad9')] : [hex('#ffb300'), hex('#ff7043')], FOOT = solid ? BASE - 40 : null;
+  const pools = []; // light on the ground at night: [x, y, z, how wide, colour, how strong]
+  const road = new Batch(), paint = new Batch(), kerbs = night ? new Batch() : road, wood = col.wood, orange = map.theme === 'space' ? [hex('#ffd23f'), hex('#ff7ad9')] : [hex('#ffb300'), hex('#ff7043')], FOOT = solid ? BASE - 40 : null;
   const foot = p => FOOT === null ? p[1] - 45 : canyon ? theme.pit : FOOT;
   const strip = (path, i, a, b, c, d, colour, up = 0, batch = road) => batch.quad(on(path, i, a, up), on(path, i, b, up), on(path, i+1, d, up), on(path, i+1, c, up), colour);
   const white0 = C(0.97, 0.98, 1), navy = hex('#1e5fb0'), black3 = C(0, 0, 0), dirt = canyon ? [hex('#b98a5e'), hex('#ab7c52')] : map.theme === 'christmas' ? [hex('#bfe3f5'), hex('#aed7ee')] : map.theme === 'space' ? [hex('#6f6590'), hex('#625884')] : map.theme === 'candy' ? [hex('#8a5230'), hex('#7c4828')] : map.theme === 'forest' ? [hex('#8d6539'), hex('#805a31')] : map.theme === 'airport' ? [hex('#464e59'), hex('#59626e')] : [hex('#dfc184'), hex('#d3b374')];
@@ -212,13 +223,13 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
         road.quad([a[0], a[1]-dh, a[2]], [b[0], b[1]-dh, b[2]], at(i+1, q.wall), at(i+1, -q.wall), main); continue; }
       strip(path, i, -p.half, p.half, -q.half, q.half, main, up);
       for (const s of [-1, 1]) {
-        if (clear(p, at(i, s*(p.half+6)), 0) && !p.rough) strip(path, i, s*p.half, s*(p.half+11), s*q.half, s*(q.half+11), col.kerb[k], 1.5);
+        if (clear(p, at(i, s*(p.half+6)), 0) && !p.rough) strip(path, i, s*p.half, s*(p.half+11), s*q.half, s*(q.half+11), col.kerb[k], 1.5, kerbs);
         const lone = p.bridge || q.bridge; if (!lone && (!field || clear(p, at(i, s*(p.half+p.wall)/2), -22))) strip(path, i, s*(p.half + (p.rough ? 0 : 11)), s*p.wall, s*(q.half + (p.rough ? 0 : 11)), s*q.wall, p.ramp ? wood[k] : col.shoulder, (joined ? -2.6 : -1.7) - (field && p.open ? 3 : 0));
         const w = p.bridge ? p.half + 11 : p.wall, v = p.bridge ? q.half + 11 : q.wall, a = at(i, s*w, -1.7), b = at(i+1, s*v, -1.7), low = p.bridge ? 22 : map.hills ? 170 : p.ramp ? 70 : 45;
         road.quad(a, b, [b[0], b[1]-low, b[2]], [a[0], a[1]-low, a[2]], p.bridge || p.ramp ? wood[1] : mixC(col.shoulder, black3, 0.12));
         if (p.bridge) { const e = at(i, s*(p.half+13), 24), f = at(i+1, s*(q.half+13), 24); if (clear(p, e, 4)) { if (i % 3 === 0) road.add(box, col.rail, e[0], e[1]-11, e[2], { s: [6, 30, 6], ry: -p.d }); road.add(box, col.rail, (e[0]+f[0])/2, (e[1]+f[1])/2, (e[2]+f[2])/2, { s: [23, 5, 4], ry: -p.d }); } }
-        else if (i % 3 === 0 && !tracks) { const e = at(i, s*(p.wall + 9)); if (clear(p, e, 6, 'wall')) road.add(tube, col.kerb[Math.floor(i/3) % 2], e[0], e[1]+7, e[2], { s: [8, 15, 8] }); }
-        if (night && i % 6 === 0 && !tracks) { const e = at(i, s*(p.bridge ? p.half + 13 : p.wall + 9), p.bridge ? 32 : 19); if (clear(p, e, 4, p.bridge ? 'half' : 'wall')) lamps.add(ball, lampColour[(i/6) % lampColour.length], ...e, { s: [6, 6, 6] }); } // little lights along the edges
+        else if (i % 3 === 0 && !tracks) { const e = at(i, s*(p.wall + 9)); if (clear(p, e, 6, 'wall')) kerbs.add(tube, col.kerb[Math.floor(i/3) % 2], e[0], e[1]+7, e[2], { s: [8, 15, 8] }); }
+        if (night && i % 6 === 0 && !tracks) { const e = at(i, s*(p.bridge ? p.half + 13 : p.wall + 9), p.bridge ? 32 : 19); if (clear(p, e, 4, p.bridge ? 'half' : 'wall')) { const c = lampColour[(i/6) % lampColour.length]; lamps.add(ball, c, ...e, { s: [6, 6, 6] }); if (!p.bridge) pools.push([e[0], e[1] - 19, e[2], 52, c, 0.5]); } } // little lights along the edges, each with a glow on the ground
       }
       if (i % 4 < 2 && !p.ramp && !p.rough && !joined) strip(path, i, -3, 3, -3, 3, C(1, 1, 1), 1, paint);
       if (p.rough && !joined && map.theme !== 'airport') for (let n = 0; n < 2; n++) { const v = Math.sin(i*12.9 + n*78.2)*43758.5, o = (v - Math.floor(v))*2 - 1, e = at(i, o*p.half*0.95); road.add(ball, mixC(dirt[0], n ? black3 : C(1, 1, 1), 0.22), e[0], e[1], e[2], { s: [9 + 5*o, 3.5, 8], ry: i }); } // bumps
@@ -295,12 +306,14 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     road.quad(a, b, c, e, k < d.ramp ? orange[Math.floor(k/2) % 2] : wood[k % 2]); road.quad(b, c, drop(c, v), drop(b, u), wood[1]); road.quad(a, e, drop(e, v), drop(a, u), wood[1]);
     if (k === d.len - 1) road.quad(c, e, drop(e, v), drop(c, v), wood[1]);
   }
-  scene.add(...road.spread(flat), ...paint.spread(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+  const shines = c => new THREE.MeshBasicMaterial({ vertexColors: true, color: c, side: THREE.DoubleSide }); // at night the kerbs and lines show up by themselves, like the ones on real roads
+  if (night) scene.add(...kerbs.spread(shines('#b9c0dc'), 2600));
+  scene.add(...road.spread(flat), ...paint.spread(new THREE[night ? 'MeshBasicMaterial' : 'MeshLambertMaterial']({ vertexColors: true, color: night ? '#cdd6f4' : '#ffffff', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 2600));
   const padBatch = new Batch();
   for (const path of map.paths) for (const d of path.pads) for (let k = 0; k < d.len; k++) { const m = (d.lo+d.hi)/2, w = (d.hi-d.lo)/2; strip(path, d.from+k, d.lo, d.hi, d.lo, d.hi, hex(k % 2 ? '#00c2ff' : '#0091ea'), 1.8, padBatch); padBatch.tri(on(path, d.from+k, m-w*0.6, 2.6), on(path, d.from+k, m+w*0.6, 2.6), on(path, d.from+k+1, m, 2.6), hex('#eaffff')); }
   const padMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); scene.add(padBatch.mesh(padMat));
 
-  if (lamps.pos.length) scene.add(...lamps.spread(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })));
+  if (lamps.pos.length) scene.add(...lamps.spread(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }), 2600));
 
   // ---- Scenery ----
   // Each of these is a simple stand-in. If a Blender file with the same name exists it is used instead.
@@ -500,7 +513,7 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     const ends = [a0, b0].map(([pct, off]) => { const e = at(Math.round(pct/100*N), mirror ? -off : off); return [e[0], e[2]]; }), dx = ends[1][0] - ends[0][0], dz = ends[1][1] - ends[0][1], L = Math.hypot(dx, dz), ux = dx/L, uz = dz/L, ry = Math.atan2(-uz, ux); let need = 0; for (let k = 0; k <= 40; k++) { const x = ends[0][0] + dx*k/40, z = ends[0][1] + dz*k/40, hill = landHeight(x, z) + 210; need = Math.max(need, hill, ...ALL.filter(q => Math.hypot(q.x - x, q.y - z) < q.wall + 60).map(q => q.h + 250)); }
     const steel = hex('#7d8794'), tall = need + 40; for (const [x, z] of ends) { const g = landHeight(x, z) - 10; road2.add(tube, steel, x, (g + tall)/2, z, { s: [15, tall - g, 15] }); road2.add(box, hex('#e53935'), x, tall, z, { s: [30, 20, 130], ry }); road2.add(box, hex('#f4efe4'), x, g + 45, z, { s: [130, 90, 110], ry }); road2.add(box, hex('#e53935'), x, g + 96, z, { s: [150, 14, 130], ry }); marks.push([x, g, z]); }
     for (const s of [-1, 1]) road2.add(box, hex('#3a4150'), ends[0][0] + dx/2 - uz*s*48, tall + 6, ends[0][1] + dz/2 + ux*s*48, { s: [L, 3, 3], ry });
-    const n = Math.max(4, Math.round(L/420)), g = loose('wheel-cabin', shiny).geometry, own = shiny.clone(), im = new THREE.InstancedMesh(g, own, n*2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1.5, 1.5, 1.5), v = new THREE.Vector3(); g.computeBoundingBox(); const hang = g.boundingBox.max.y*1.5; ['#ffffff', '#ffd2d2', '#cfe4ff', '#fff0b8'].map(hex).forEach((c, k, l) => { for (let j = k; j < n*2; j += l.length) im.setColorAt(j, c); }); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(ends[0][0] + dx/2, tall, ends[0][1] + dz/2), L/2 + 120); scene.add(im);
+    const n = Math.max(4, Math.round(L/420)), g = loose('wheel-cabin', shiny).geometry, own = shiny.clone(), im = new THREE.InstancedMesh(g, own, n*2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1.5, 1.5, 1.5), v = new THREE.Vector3(); g.computeBoundingBox(); const hang = g.boundingBox.max.y*1.5; ['#ffffff', '#ffd2d2', '#cfe4ff', '#fff0b8'].map(hex).forEach((c, k, l) => { for (let j = k; j < n*2; j += l.length) im.setColorAt(j, c); }); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(ends[0][0] + dx/2, tall, ends[0][1] + dz/2), L/2 + 120); im.frustumCulled = true; scene.add(im);
     movers.push(t => { for (let k = 0; k < n*2; k++) { const s = k % 2 ? 1 : -1, f = ((Math.floor(k/2)/n + t*62/L*s) % 1 + 1) % 1; q.setFromAxisAngle(UPWARD, ry + Math.sin(t*0.9 + k)*0.05); im.setMatrixAt(k, m4.compose(v.set(ends[0][0] + dx*f - uz*s*48, tall + 6 - hang, ends[0][1] + dz*f + ux*s*48), q, one)); } im.instanceMatrix.needsUpdate = true; }); }
   // ---- A sign where each second road leaves. It looks for a spot that is clear of every road, near the fork and easy to see on the way there ----
   for (const p of map.paths.slice(1).filter(q => !q.gate)) { // forks with barriers have their own signs
@@ -539,7 +552,7 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     for (let i = 8; i < N; i += 13) { const side = i % 2 ? 1 : -1, e = at(i, side*(T[i].wall + 20)); if (T[i].tunnel || T[i].bridge || ALL.some(q => Math.hypot(q.x - e[0], q.y - e[2]) < q.wall + 14) || marks.some(m => Math.hypot(m[0] - e[0], m[2] - e[2]) < 70) || inWater(e[0], e[2]) > -10) continue; put('street-lamp', e[0], landHeight(e[0], e[2]) - 2, e[2], 1.15, -T[i].d); }
   }
   for (let k = 0; k < (theme.boats || 0); k++) { const x = rand()*W, z = H*0.2 + rand()*H*1.1; if (inWater(x, z) < 160) continue; const [d, p] = nearRoad(x, z); if (d < p.wall + 170 || marks.some(e => Math.hypot(e[0] - x, e[2] - z) < 260)) continue; marks.push([x, SEA, z]); put(k % 3 ? 'sailboat' : 'yacht', x, SEA - (models.props.sailboat || k % 3 === 0 ? 0 : 8), z, k % 3 ? 1 : 1.4, rand()*6); }
-  if (swim.length) for (const [n, name] of ['fish-a', 'fish-b', 'fish-c'].entries()) if (models.props[name]) { const mine = swim.filter((_, k) => k % 3 === n), im = new THREE.InstancedMesh(bake([{ from: models.props[name] }], white, shiny).geometry, new THREE.MeshBasicMaterial({ vertexColors: true, color: night ? '#9ab' : '#fff' }), mine.length), m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), yUp = new THREE.Vector3(0, 1, 0), big = new THREE.Vector3(1.3, 1.3, 1.3), v = new THREE.Vector3(), length = T.filter(p => p.tunnel).length - 8, first = T.findIndex(p => p.tunnel) + 4; { const wet = T.filter(p => p.tunnel), ball = new THREE.Box3().setFromPoints(wet.map(p => new THREE.Vector3(p.x, p.h + 60, p.y))).getBoundingSphere(new THREE.Sphere()); ball.radius += 350; im.geometry.boundingSphere = ball; } scene.add(im); // only drawn when the tunnel is in view
+  if (swim.length) for (const [n, name] of ['fish-a', 'fish-b', 'fish-c'].entries()) if (models.props[name]) { const mine = swim.filter((_, k) => k % 3 === n), im = new THREE.InstancedMesh(bake([{ from: models.props[name] }], white, shiny).geometry, new THREE.MeshBasicMaterial({ vertexColors: true, color: night ? '#9ab' : '#fff' }), mine.length), m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), yUp = new THREE.Vector3(0, 1, 0), big = new THREE.Vector3(1.3, 1.3, 1.3), v = new THREE.Vector3(), length = T.filter(p => p.tunnel).length - 8, first = T.findIndex(p => p.tunnel) + 4; { const wet = T.filter(p => p.tunnel), ball = new THREE.Box3().setFromPoints(wet.map(p => new THREE.Vector3(p.x, p.h + 60, p.y))).getBoundingSphere(new THREE.Sphere()); ball.radius += 350; im.geometry.boundingSphere = ball; } im.frustumCulled = true; scene.add(im); // only drawn when the tunnel is in view
    
     movers.push(t => { mine.forEach(([i, s, up, f, off], k) => { const go = (i - first + f*9 + t*(1.5 + f*3)*(k % 2 ? 1 : -1)) % length, u = first + (go + length) % length, a = Math.floor(u), e = at(a, s*off, up + Math.sin(t*1.6 + f*20)*9), g = at(a + 1, s*off, up); im.setMatrixAt(k, m4.compose(v.set(e[0] + (g[0] - e[0])*(u - a), e[1], e[2] + (g[2] - e[2])*(u - a)), qt.setFromAxisAngle(yUp, -T[mod(a)].d + (k % 2 ? 0 : Math.PI)), big)); }); im.instanceMatrix.needsUpdate = true; }); }
   const roomy = { block: 90, tower: 90, 'big-top': 170, carousel: 120, 'helter-skelter': 90, townhouse: 80, 'log-cabin': 90, 'oak-tree': 30, 'pine-tree': 20, 'log-pile': 40, tent: 40, mesa: 210, cabin: 130, cupcake: 90, 'ringed-planet': 420, satellite: 140, asteroid: 110 };
@@ -556,33 +569,35 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   if (map.theme === 'beach') for (let k = 0; k < 9; k++) { const a = k*0.7 + 0.3; put('sailboat', W/2 + Math.cos(a)*(W*0.62 + 300*rand()), SEA - (models.props.sailboat ? 0 : 8), H/2 + Math.sin(a)*(H*0.78 + 300*rand()), 1, a); }
   for (const s of [-1, 1]) { const e = at(0, s*(HALF+40)); props.add(tube, col.kerb[0], e[0], e[1]+75, e[2], { s: [9, 170, 9] }); props.add(ball, hex('#ffd23f'), e[0], e[1]+165, e[2], { s: [16, 16, 16] }); }
   if (props.pos.length) scene.add(...props.spread(flat)); if (road2.pos.length) scene.add(...road2.spread(flat));
-  if (fans.length) for (let g = 0; g < 3; g++) { // the crowd: three groups that jump up and down in turn
-    const seats = fans.flatMap(([x, y, z, ry], f) => Array.from({ length: 65 }, (_, k) => [k % 13, Math.floor(k/13), k + f]).filter(([, , n]) => (n*7 + f) % 3 === g && (n*13) % 11 > 1).map(([c, r]) => { const a = 47 - r*20, b = -132 + c*22 + (r % 2)*6; return [x + Math.cos(ry)*a - Math.sin(ry)*-b, y + 26 + r*15, z - Math.sin(ry)*a + Math.cos(ry)*b]; }));
-    const body = new THREE.InstancedMesh(new THREE.CylinderGeometry(3.5, 6, 17, 5), new THREE.MeshLambertMaterial(), seats.length), head = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(5, 0), new THREE.MeshLambertMaterial(), seats.length), m = new THREE.Matrix4(), shirts = ['#e53935', '#1e88e5', '#ffd23f', '#ffffff', '#43a047', '#ff7eb6'].map(hex), skins = ['#ffd0a6', '#c98e62', '#8a5a3c', '#f2b98c'].map(hex);
-    seats.forEach((e, k) => { body.setMatrixAt(k, m.makeTranslation(...e)); body.setColorAt(k, shirts[(k*5 + g) % 6]); head.setMatrixAt(k, m.makeTranslation(e[0], e[1] + 13, e[2])); head.setColorAt(k, skins[(k*3 + g) % 4]); }); const group = new THREE.Group(); group.add(body, head); body.frustumCulled = head.frustumCulled = false; scene.add(group); movers.push(t => { group.position.y = Math.abs(Math.sin(t*4.2 + g*1.05))*7; }); }
+  // The crowd: one shape for each grandstand, so stands that are out of view cost nothing. The graphics card does the jumping
+  if (fans.length) { const jumpy = () => { const m = new THREE.MeshLambertMaterial(); m.onBeforeCompile = k => { k.uniforms.uT = TICK; k.vertexShader = 'uniform float uT;\n' + k.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed.y += abs(sin(uT*4.2 + fract(sin(dot(instanceMatrix[3].xz, vec2(0.129, 0.782)))*437.5)*3.1))*7.0;'); }; return m; };
+    const bodyG = new THREE.CylinderGeometry(3.5, 6, 17, 5), headG = new THREE.IcosahedronGeometry(5, 0), looks = [jumpy(), jumpy()], m = new THREE.Matrix4(), shirts = ['#e53935', '#1e88e5', '#ffd23f', '#ffffff', '#43a047', '#ff7eb6'].map(hex), skins = ['#ffd0a6', '#c98e62', '#8a5a3c', '#f2b98c'].map(hex);
+    fans.forEach(([x, y, z, ry], f) => { const seats = Array.from({ length: 65 }, (_, k) => k).filter(k => ((k + f)*13) % 11 > 1).map(k => { const c = k % 13, r = Math.floor(k/13), a = 47 - r*20, b = -132 + c*22 + (r % 2)*6; return [x + Math.cos(ry)*a - Math.sin(ry)*-b, y + 26 + r*15, z - Math.sin(ry)*a + Math.cos(ry)*b]; });
+      for (const [n, geo] of [bodyG, headG].entries()) { const g = geo.clone(), im = new THREE.InstancedMesh(g, looks[n], seats.length); seats.forEach((e, k) => { im.setMatrixAt(k, m.makeTranslation(e[0], e[1] + n*13, e[2])); im.setColorAt(k, n ? skins[(k*3 + f) % 4] : shirts[(k*5 + f) % 6]); }); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y + 60, z), 200); im.frustumCulled = true; scene.add(still(im)); small.push(im); } }); }
   let startLights = null; if (theme.lights) { const e = at(0, 0, 100), b = new Batch(); b.add(box, hex('#23262d'), ...e, { s: [12, 30, 190], ry: -T[0].d }); scene.add(b.mesh(flat)); startLights = [-2, -1, 0, 1, 2].map(k => { const p = at(0, k*35, 100), l = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color: '#4a1512', fog: false })); l.position.set(p[0] - Math.cos(T[0].d)*6, p[1], p[2] - Math.sin(T[0].d)*6); l.scale.setScalar(11); scene.add(l); return l; }); }
   // Copies are grouped by area, so the ones a camera can't see are not drawn. At night the windows of buildings light up.
-  const WINDOWS = /^C(6fb4d6|5aa7cf|4c93bd|3f86b3|ffe9b8|cfeefc|8fd0ee|4f9ac4|6fb9df)/i, LIT = /^(block|tower|townhouse|terminal|control-tower)/, windowGlow = new THREE.MeshBasicMaterial({ color: '#ffd58a' });
+  const WINDOWS = /^C(6fb4d6|5aa7cf|4c93bd|3f86b3|ffe9b8|cfeefc|8fd0ee|4f9ac4|6fb9df)/i, LIT = /^(block|tower|townhouse|terminal|control-tower)/, GLOWS = { 'street-lamp': /^Cfff0b8/, 'lantern-post': /^Glow/, cabin: /^Window/, 'log-cabin': /^Cffe08a/, 'beach-hut': /^Glass/, 'grand-hotel': /^C7fc4e8/, 'snack-cart': /^Cfff3c4/ }, windowGlow = new THREE.MeshBasicMaterial({ color: '#ffd58a' });
   const city = new Map(), wall = new THREE.MeshLambertMaterial({ vertexColors: true }); // buildings close together are joined into one shape, which is much quicker to draw
   for (const [name, list] of Object.entries(blender)) {
-    const from = [{ from: models.props[name] }], split = night && LIT.test(name), looks = split ? [[bake(from, white, shiny, n => !WINDOWS.test(n)), shiny], [bake(from, white, windowGlow, n => WINDOWS.test(n)), windowGlow]] : [[bake(from, white, shiny), shiny]];
+    const from = [{ from: models.props[name] }], shine = GLOWS[name] || LIT.test(name) && WINDOWS, looks = night && shine ? [[bake(from, white, shiny, n => !shine.test(n)), shiny], [bake(from, white, windowGlow, n => shine.test(n)), windowGlow]] : [[bake(from, white, shiny), shiny]];
     if (LIT.test(name)) { for (const [k, [{ geometry: g }]] of looks.entries()) for (const m of list) { const key = Math.floor(m.elements[12]/1100) + ',' + Math.floor(m.elements[14]/1100) + ',' + k; if (!city.has(key)) city.set(key, []); city.get(key).push([g, m]); } continue; }
     const areas = new Map(), v = new THREE.Vector3(); for (const m of list) { v.setFromMatrixPosition(m); const k = Math.floor(v.x/1300) + ',' + Math.floor(v.z/1300); if (!areas.has(k)) areas.set(k, []); areas.get(k).push(m); }
     for (const [{ geometry }, material] of looks) { if (!geometry.attributes.position.count) continue; geometry.computeBoundingSphere(); const reach = geometry.boundingSphere.radius + geometry.boundingSphere.center.length();
-      for (const group of areas.values()) { const g = new THREE.BufferGeometry(); for (const k in geometry.attributes) g.setAttribute(k, geometry.attributes[k]); const spots = group.map(m => new THREE.Vector3().setFromMatrixPosition(m)); g.boundingSphere = new THREE.Sphere().setFromPoints(spots); g.boundingSphere.radius += reach*Math.max(...group.map(m => m.getMaxScaleOnAxis()));
-        const im = new THREE.InstancedMesh(g, material, group.length); group.forEach((m, i) => im.setMatrixAt(i, m)); scene.add(im); } }
+      for (const group of areas.values()) { const g = new THREE.BufferGeometry(); for (const k in geometry.attributes) g.setAttribute(k, geometry.attributes[k]); g.setIndex(geometry.index); const spots = group.map(m => new THREE.Vector3().setFromMatrixPosition(m)); g.boundingSphere = new THREE.Sphere().setFromPoints(spots); g.boundingSphere.radius += reach*Math.max(...group.map(m => m.getMaxScaleOnAxis()));
+        const im = new THREE.InstancedMesh(g, material, group.length); group.forEach((m, i) => im.setMatrixAt(i, m)); im.frustumCulled = true; scene.add(still(im)); if (reach < 150) small.push(im); } } // three.js draws copies even when they are out of view unless it is told not to
   }
   for (const [key, list] of city) {
-    const count = list.reduce((t, [g]) => t + g.attributes.position.count, 0), pos = new Float32Array(count*3), nor = new Int8Array(count*3), colours = new Uint8Array(count*3), v = new THREE.Vector3(), n3 = new THREE.Matrix3(); let o = 0;
-    for (const [g, m] of list) { const P = g.attributes.position, Q = g.attributes.normal, K = g.attributes.color; n3.getNormalMatrix(m); for (let i = 0; i < P.count; i++, o += 3) { v.fromBufferAttribute(P, i).applyMatrix4(m).toArray(pos, o); v.fromBufferAttribute(Q, i).applyMatrix3(n3).normalize(); nor[o] = v.x*127; nor[o+1] = v.y*127; nor[o+2] = v.z*127; colours[o] = K.getX(i)*255; colours[o+1] = K.getY(i)*255; colours[o+2] = K.getZ(i)*255; } }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(colours, 3, true)); scene.add(new THREE.Mesh(g, key.endsWith(',1') ? windowGlow : wall));
+    const count = list.reduce((t, [g]) => t + g.attributes.position.count, 0), index = new Uint32Array(list.reduce((t, [g]) => t + g.index.count, 0)), pos = new Float32Array(count*3), nor = new Int8Array(count*3), colours = new Uint8Array(count*3), v = new THREE.Vector3(), n3 = new THREE.Matrix3(); let o = 0, e = 0;
+    for (const [g, m] of list) { for (let i = 0, b = o/3; i < g.index.count; i++) index[e++] = b + g.index.getX(i); const P = g.attributes.position, Q = g.attributes.normal, K = g.attributes.color; n3.getNormalMatrix(m); for (let i = 0; i < P.count; i++, o += 3) { v.fromBufferAttribute(P, i).applyMatrix4(m).toArray(pos, o); v.fromBufferAttribute(Q, i).applyMatrix3(n3).normalize(); nor[o] = v.x*127; nor[o+1] = v.y*127; nor[o+2] = v.z*127; colours[o] = K.getX(i)*255; colours[o+1] = K.getY(i)*255; colours[o+2] = K.getZ(i)*255; } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(colours, 3, true)); g.setIndex(new THREE.BufferAttribute(index, 1)); scene.add(still(new THREE.Mesh(g, key.endsWith(',1') ? windowGlow : wall)));
   }
   if (theme.cloud) { const clouds = new Batch(); for (let k = 0; k < 26; k++) { const a = rand()*6.28, r = 3100 + rand()*1700, x = W/2 + Math.cos(a)*r, z = H/2 + Math.sin(a)*r, y = 750 + rand()*700; for (let q = 0; q < 5; q++) clouds.add(ball, white, x + (q-2)*95 + rand()*40, y + (2 - Math.abs(q-2))*28, z + rand()*70, { s: [110, 58, 80] }); }
-    scene.add(clouds.mesh(new THREE.MeshBasicMaterial({ color: theme.cloud, transparent: true, opacity: 0.88, fog: false }))); }
+    const m = clouds.mesh(new THREE.MeshBasicMaterial({ color: theme.cloud, transparent: true, opacity: 0.88, fog: false })); m.geometry.translate(-W/2, 0, -H/2); m.position.set(W/2, 0, H/2); scene.add(m); movers.push(t => { m.rotation.y = t*0.0045; }); }
   const dots = (n, place, size, far) => { const g = new THREE.BufferGeometry(), a = new Float32Array(n*3); for (let i = 0; i < n; i++) a.set(place(), i*3); g.setAttribute('position', new THREE.BufferAttribute(a, 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size, sizeAttenuation: !far, fog: false, depthWrite: false, transparent: true, opacity: 0.9 })); m.frustumCulled = false; scene.add(m); return m; };
   const stars = solid && (!night || fog) ? null : dots(1500, () => { const a = rand()*6.28, h = rand()*2 - 1, r = Math.sqrt(1 - h*h); return [Math.cos(a)*r*4800, (solid ? Math.abs(h) : h)*4800, Math.sin(a)*r*4800]; }, 2.6, true);
-  const SNOW = 900, snow = theme.snow ? dots(700, () => [rand()*SNOW, rand()*SNOW, rand()*SNOW], 6) : null, flakes = snow && snow.geometry.attributes.position.array.slice();
-  if (snow) { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 32; g.fillStyle = '#fff'; g.arc(16, 16, 14, 0, 7); g.fill(); snow.material.map = new THREE.CanvasTexture(c); }
+  const SNOW = 900, snow = theme.snow ? dots(700, () => [rand()*SNOW, rand()*SNOW, rand()*SNOW], 6) : null;
+  if (snow) { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 32; g.fillStyle = '#fff'; g.arc(16, 16, 14, 0, 7); g.fill(); snow.material.map = new THREE.CanvasTexture(c); // the same flakes are wrapped around whoever is looking, with none right in their face
+    snow.material.onBeforeCompile = k => { k.uniforms.uT = TICK; k.vertexShader = 'uniform float uT;\n' + k.vertexShader.replace('#include <begin_vertex>', `vec3 fall = position + vec3(sin(uT + position.z)*12.0, -uT*90.0, 0.0), transformed = mod(fall - modelMatrix[3].xyz, ${SNOW}.0) - ${SNOW/2}.0; if (length(transformed) < 130.0) transformed.y = -9999.0;`); }; }
 
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(HALF*2 + 80, 48), new THREE.MeshBasicMaterial({ map: textPlane('🏁  FAMILY RACERS  🏁', 1024, 160, '900 92px system-ui', '#fff', '#e53935'), transparent: true }));
   { const e = at(0, 0, 135); banner.position.set(e[0], e[1], e[2]); banner.rotation.y = -T[0].d - Math.PI/2; scene.add(banner); const back = banner.clone(); back.rotation.y += Math.PI; scene.add(back); }
@@ -590,8 +605,67 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   let moon = null; if (night && !fog) { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 128; const G = g.createRadialGradient(64, 64, 26, 64, 64, 64); G.addColorStop(0, '#fffbe6'); G.addColorStop(0.18, '#fff6cf90'); G.addColorStop(1, '#fff6cf00'); g.fillStyle = G; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fffdf0'; g.beginPath(); g.arc(64, 64, 28, 0, 7); g.fill(); g.fillStyle = '#e9e2c4'; for (const [x, y, r] of [[56, 56, 6], [74, 68, 8], [60, 78, 4]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
     moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false, depthWrite: false })); moon.scale.set(1100, 1100, 1); moon.renderOrder = -1; scene.add(moon); }
 
+  let day = null; if (!night && !fog && solid) { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 128; const G = g.createRadialGradient(64, 64, 10, 64, 64, 64), warmth = canyon ? '255,214,140' : '255,246,205'; G.addColorStop(0, '#fffef4'); G.addColorStop(0.24, '#fffdea'); G.addColorStop(0.3, `rgba(${warmth},0.55)`); G.addColorStop(1, `rgba(${warmth},0)`); g.fillStyle = G; g.fillRect(0, 0, 128, 128);
+    day = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false, depthWrite: false })); day.scale.set(1500, 1500, 1); day.renderOrder = -1; scene.add(day); }
+
+  // ---- Little touches: soft shadows, plants, arrows on sharp bends, tyre marks and flags. They use their own random numbers, so everything else stays where it was ----
+  const rnd = seeded(4242), any = a => a[Math.floor(rnd()*a.length)], deco = new Batch(), boards = new Batch(), tyres = new Batch(), placed = Object.values(blender).flat().map(m => [m.elements[12], m.elements[14]]);
+  const ground = (x, z) => { const u = (x + rimW)/cell, v = (z + rimW)/cell, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j; if (!solid || i < 0 || j < 0 || i >= nx || j >= nz) return -1e3; const h = (q, r) => grid[r][q][1]; return b > a ? h(i, j) + (h(i, j+1) - h(i, j))*b + (h(i+1, j+1) - h(i, j+1))*a : h(i, j) + (h(i+1, j) - h(i, j))*a + (h(i+1, j+1) - h(i+1, j))*b; }; // the exact height of the land as it is drawn
+  const free = (x, z, room) => !ALL.some(q => Math.abs(q.x - x) < 420 && Math.abs(q.y - z) < 420 && Math.hypot(q.x - x, q.y - z) < q.wall + room);
+  const gradient = stops => { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 64; const G = g.createRadialGradient(32, 32, 0, 32, 32, 32); stops.forEach(([at, a]) => G.addColorStop(at, `rgba(255,255,255,${a})`)); g.fillStyle = G; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); };
+  function decals(list, look) { // soft round patches that lie flat on the ground: [x, y, z, how wide, colour, how strong]
+    const areas = new Map(), geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI/2), m = new THREE.Matrix4(), q = new THREE.Quaternion(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+    for (const e of list) { const k = Math.floor(e[0]/2600) + ',' + Math.floor(e[2]/2600); if (!areas.has(k)) areas.set(k, []); areas.get(k).push(e); }
+    for (const group of areas.values()) { const g = geo.clone(), im = new THREE.InstancedMesh(g, look, group.length); g.boundingSphere = new THREE.Sphere().setFromPoints(group.map(e => new THREE.Vector3(e[0], e[1], e[2]))); g.boundingSphere.radius += 180;
+      group.forEach(([x, y, z, r, colour, strong = 1], k) => { const d = 20, lie = Math.abs(ground(x, z) - y) < 14; if (lie) n.set(ground(x - d, z) - ground(x + d, z), 2*d, ground(x, z - d) - ground(x, z + d)).normalize(); else n.copy(up); im.setMatrixAt(k, m.compose(v.set(x, y + 1.5, z), q.setFromUnitVectors(up, n), s.set(r, 1, r))); im.setColorAt(k, c.copy(colour).multiplyScalar(strong)); });
+      im.frustumCulled = true; scene.add(still(im)); small.push(im); } }
+  const lying = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 };
+  if (solid) { const shade = [], sizes = {}; for (const [name, list] of Object.entries(blender)) { if (LIT.test(name) || /^(jet|mesa|rock-arch|hangar|sailboat|yacht|cargo|waterfall|terminal)/.test(name)) continue;
+      const b = sizes[name] = sizes[name] || new THREE.Box3().setFromObject(models.props[name]), wide = Math.max(b.max.x - b.min.x, b.max.z - b.min.z)*0.56; for (const m of list) { const r = wide*m.getMaxScaleOnAxis(), x = m.elements[12] - r*0.2, z = m.elements[14] - r*0.14, y = ground(m.elements[12], m.elements[14]); if (r > 190 || Math.abs(m.elements[13] - y) > 14) continue; shade.push([x, ground(x, z), z, r, black3]); } }
+    decals(shade, new THREE.MeshBasicMaterial({ map: gradient([[0, 0.5], [0.45, 0.4], [1, 0]]), opacity: night ? 0.7 : 0.62, ...lying })); }
+  if (night) { for (const [name, r, up] of [['street-lamp', 190, 0], ['lantern-post', 130, 0], ['cabin', 170, 0], ['log-cabin', 170, 0], ['snack-cart', 120, 0]]) for (const m of blender[name] || []) pools.push([m.elements[12], m.elements[13] + 3 + up, m.elements[14], r, hex('#ffd58a'), 0.75]);
+    decals(pools, new THREE.MeshBasicMaterial({ map: gradient([[0, 0.55], [0.3, 0.3], [1, 0]]), blending: THREE.AdditiveBlending, ...lying })); }
+  // Plants and other small things beside the road
+  const blades = (x, y, z, s, colours, n = 5, tall = 17) => { for (let k = 0; k < n; k++) { const a = rnd()*6.28, dx = Math.cos(a), dz = Math.sin(a), r = 5*s*rnd(), h = tall*s*(0.6 + rnd()*0.6), w = 2.3*s; deco.tri([x + dx*r - dz*w, y - 2, z + dz*r + dx*w], [x + dx*r + dz*w, y - 2, z + dz*r - dx*w], [x + dx*(r + h*0.45), y + h, z + dz*(r + h*0.45)], any(colours)); } };
+  const flower = (x, y, z, s, heads, leaf) => { for (let k = 0; k < 3; k++) { const a = rnd()*6.28, r = 9*s*rnd(), px = x + Math.cos(a)*r, pz = z + Math.sin(a)*r, h = (9 + rnd()*9)*s, c = any(heads); deco.add(box, leaf[0], px, y + h/2, pz, { s: [1.3, h, 1.3] }); deco.add(octa, c, px, y + h + 2, pz, { s: [5*s, 2.6*s, 5*s], ry: a }); deco.add(octa, hex('#ffe04a'), px, y + h + 4*s, pz, { s: [2*s, 1.6*s, 2*s] }); } blades(x, y, z, s*0.8, leaf, 3); };
+  const pebble = (x, y, z, s, c) => { for (let k = 0; k < 3; k++) deco.add(octa, any(c), x + (rnd() - 0.5)*22*s, y + 1, z + (rnd() - 0.5)*22*s, { s: [(3 + rnd()*5)*s, (2 + rnd()*3)*s, (3 + rnd()*4)*s], ry: rnd()*6 }); };
+  const shroom = (x, y, z, s) => { for (let k = 0; k < 2; k++) { const px = x + k*11*s, h = (9 - k*3)*s; deco.add(box, hex('#fff3dc'), px, y + h/2, z, { s: [3.4*s, h, 3.4*s] }); deco.add(cone, hex(k ? '#ffb13d' : '#e5402f'), px, y + h + 3*s, z, { s: [8*s, 7*s, 8*s] }); } };
+  const star5 = (x, y, z, s, c) => { for (let k = 0; k < 5; k++) { const a = k*1.2566 + x, b = a + 0.63, e = a - 0.63; deco.tri([x, y + 4, z], [x + Math.cos(a)*11*s, y + 1, z + Math.sin(a)*11*s], [x + Math.cos(b)*5*s, y + 1, z + Math.sin(b)*5*s], c); deco.tri([x, y + 4, z], [x + Math.cos(e)*5*s, y + 1, z + Math.sin(e)*5*s], [x + Math.cos(a)*11*s, y + 1, z + Math.sin(a)*11*s], c); } };
+  const octa = new THREE.OctahedronGeometry(1), hues = (...a) => a.map(hex), GREEN = hues('#4fa63c', '#63b84a', '#3f9440'), PETALS = hues('#ff5a7a', '#ffffff', '#ffb13d', '#b07bff', '#ff8fc7'), meadow = [[(x, y, z, s) => blades(x, y, z, s*1.2, GREEN, 6), 7], [(x, y, z, s) => flower(x, y, z, s, PETALS, GREEN), 3]];
+  const plants = { beach: [[(x, y, z, s) => blades(x, y, z, s*1.4, hues('#7fb84a', '#9cc85a', '#5fa648'), 6), 6], [(x, y, z, s) => star5(x, y, z, s, any(hues('#ff7a4a', '#ffb13d', '#ff8fa8'))), 2], [(x, y, z, s) => pebble(x, y, z, s, hues('#fff3e0', '#ffd3c4', '#e8d3b0')), 2], [(x, y, z, s) => flower(x, y, z, s, hues('#ff5a7a', '#ffe04a', '#ffffff'), GREEN), 2]],
+    canyon: [[(x, y, z, s) => blades(x, y, z, s*1.4, hues('#c9a14a', '#b58a3c', '#dcb860'), 6, 20), 5], [(x, y, z, s) => pebble(x, y, z, s*1.4, strata), 5], [(x, y, z, s) => { deco.add(blob, hex('#5fa04a'), x, y + 5*s, z, { s: [9*s, 8*s, 9*s] }); deco.add(octa, hex('#ff6fae'), x, y + 13*s, z, { s: [4*s, 3*s, 4*s] }); }, 2]],
+    candy: [[(x, y, z, s) => { for (let k = 0; k < 5; k++) deco.add(box, any(hues('#ff4f9a', '#5fd3ff', '#ffe04a', '#8be36b', '#a56bff')), x + (rnd() - 0.5)*34, y + 2, z + (rnd() - 0.5)*34, { s: [9, 3.4, 3.4], ry: rnd()*6 }); }, 6], [(x, y, z, s) => deco.add(tube, any(hues('#ffffff', '#ffd3e6')), x, y + 5*s, z, { s: [8*s, 11*s, 8*s] }), 2], [(x, y, z, s) => { deco.add(box, hex('#ffffff'), x, y + 9*s, z, { s: [1.6, 18*s, 1.6] }); deco.add(blob, any(hues('#ff4f9a', '#5fd3ff', '#ffb13d')), x, y + 20*s, z, { s: [6*s, 6*s, 6*s] }); }, 3]],
+    christmas: [[(x, y, z, s) => deco.add(blob, hex('#ffffff'), x, y - 1, z, { s: [(12 + rnd()*14)*s, (5 + rnd()*5)*s, (12 + rnd()*10)*s] }), 6], [(x, y, z, s) => { blades(x, y, z, s*1.3, hues('#2f7d4f', '#3c9661'), 6, 14); for (let k = 0; k < 3; k++) deco.add(octa, hex('#e53935'), x + (rnd() - 0.5)*12, y + 8 + k*2, z + (rnd() - 0.5)*12, { s: [2.6, 2.6, 2.6] }); }, 4]],
+    forest: [...meadow, [(x, y, z, s) => shroom(x, y, z, s), 2], [(x, y, z, s) => blades(x, y, z, s*1.8, hues('#2f7d3c', '#3f9440'), 8), 3]], silverstone: meadow, harbour: meadow, funfair: meadow, airport: meadow }[map.theme];
+  if (plants) { const total = plants.reduce((t, e) => t + e[1], 0); for (let k = 0, done = 0; k < 6000 && done < 420*map.zoom; k++) {
+      const path = any(map.paths), i = Math.floor(rnd()*path.N), p = path.track[i], e = on(path, i, (rnd() < 0.5 ? -1 : 1)*(p.wall + 16 + rnd()*rnd()*330)), x = e[0], z = e[2], y = ground(x, z); if (y < SEA + 9 || y > 420 || Math.abs(y - p.base) > 160 || !free(x, z, 13)) continue;
+      if (theme.streets && nearRoad(x, z)[0] < 640 || theme.flat && (nearRoad(x, z)[0] < p.wall + 210 || paved.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 70)) || taken.some(t => Math.hypot(t.x - x, t.z - z) < t.big) || field && inWater(x, z) > -20) continue;
+      let r = rnd()*total; const [make] = plants.find(e => (r -= e[1]) <= 0) || plants[0]; make(x, y, z, 0.8 + rnd()*0.7); done++; } }
+  // Arrow boards on the outside of sharp bends. Like every sign, they only stand where no road goes
+  const bend = (i, back, on1) => wrapA(T[mod(i + on1)].d - T[mod(i - back)].d);
+  for (let i = 12, last = -99; i < N - 12; i++) { const turn = bend(i, 5, 9); if (Math.abs(turn) < 0.8 || i - last < 34) continue; let any1 = false;
+    for (const j of [i - 5, i + 1, i + 7]) { const p = T[mod(j)], dir = Math.sign(turn), e = at(j, -dir*(p.wall + 34)), y = solid ? Math.max(ground(e[0], e[2]), p.base - 12) : p.h; if (p.bridge || p.tunnel || p.shed || p.gap || p.ramp || p.open || solid && ground(e[0], e[2]) < SEA + 6 || field && inWater(e[0], e[2]) > -30 || y > p.h + 60 || !free(e[0], e[2], 22) || marks.some(m => Math.hypot(m[0] - e[0], m[2] - e[2]) < 110) || placed.some(m => Math.hypot(m[0] - e[0], m[1] - e[2]) < 62) || taken.some(t => Math.hypot(t.x - e[0], t.z - e[2]) < t.big)) continue;
+      const d = T[mod(j - 5)].d, spot = (u, v, w = 0) => [e[0] - Math.sin(d)*u - Math.cos(d)*w, y + 44 + v, e[2] + Math.cos(d)*u - Math.sin(d)*w], q = (list, c, w) => boards.quad(...list.map(([u, v]) => spot(u*dir, v, w)), c); any1 = true;
+      for (const u of [-24, 24]) deco.add(box, hex('#8b96a4'), ...spot(u, -34, -3), { s: [4, 46, 4], ry: -d }); q([[-39, -20], [39, -20], [39, 20], [-39, 20]], C(1, 1, 1), 0); q([[-36, -17], [36, -17], [36, 17], [-36, 17]], hex('#e02f2f'), 1.5); // white edge, red board, white arrows
+      for (const o of [-19, 3]) { q([[o - 6, 13], [o + 4, 13], [o + 16, 0], [o + 6, 0]], C(1, 1, 1), 3); q([[o - 6, -13], [o + 4, -13], [o + 16, 0], [o + 6, 0]], C(1, 1, 1), 3); } }
+    if (any1) last = i; }
+  // Tyre marks through the bends, and a few patches where the road has been mended
+  if (map.theme !== 'space') for (let i = 0; i < N; i++) { const p = T[i], q = T[mod(i+1)]; if ([p, q].some(o => o.gap || o.ramp || o.bridge || o.rough || o.lift)) continue; const c = mixC(col.road[Math.floor(i/3) % 2], black3, 0.2);
+    const t = bend(i, 5, 5), u = bend(i + 1, 5, 5); if (Math.abs(t) > 0.24 && Math.abs(u) > 0.24 && t*u > 0) { const o = k => Math.sign(t)*(p.half*0.28 + 22*Math.sin(k*0.17)); for (const g of [-15, 15]) tyres.quad(at(i, o(i) + g - 4, 0.7), at(i, o(i) + g + 4, 0.7), at(i + 1, o(i + 1) + g + 4, 0.7), at(i + 1, o(i + 1) + g - 4, 0.7), c); }
+    else if (i % 41 === 17) { const o = (rnd() - 0.5)*p.half, w = 24 + rnd()*26; strip(map.paths[0], i, o - w, o + w, o - w, o + w, mixC(c, col.road[0], 0.45), 0.5, tyres); } }
+  if (tyres.pos.length) scene.add(...tyres.spread(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 2600));
+  // Waving flags along the start
+  { const poles = []; for (const s of [-1, 1]) for (let k = -6; k <= 6; k++) { if (!k) continue; const p = T[mod(k*5)], e = at(k*5, s*(p.wall + 26)); if (p.bridge || p.shed || p.ramp || p.gap || !free(e[0], e[2], 14) || field && inWater(e[0], e[2]) > -20 || placed.some(m => Math.hypot(m[0] - e[0], m[1] - e[2]) < 40) || taken.some(t => Math.hypot(t.x - e[0], t.z - e[2]) < t.big)) continue; poles.push([e[0], solid ? Math.max(ground(e[0], e[2]), p.base - 14) : p.h - 4, e[2], p.d]); }
+    if (poles.length) { const look = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, emissive: night ? '#3a3a4a' : '#202020' }), g = new THREE.PlaneGeometry(1, 1, 8, 1).translate(0.5, 0, 0), im = new THREE.InstancedMesh(g, look, poles.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tints = [...col.kerb, ...hues('#ffd23f', '#3fa7ff')];
+      look.onBeforeCompile = k => { k.uniforms.uT = TICK; k.vertexShader = 'uniform float uT;\n' + k.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n { float w = uT*7.0 - position.x*5.5 + instanceMatrix[3].x*0.02; transformed.z += sin(w)*7.0*position.x; transformed.y += cos(w*0.7)*0.05*position.x; }'); };
+      poles.forEach(([x, y, z, d], k) => { deco.add(tube, hex('#f2f4f8'), x, y + 58, z, { s: [2.2, 124, 2.2] }); deco.add(octa, hex('#ffd23f'), x, y + 122, z, { s: [4, 5, 4] }); im.setMatrixAt(k, m.compose(new THREE.Vector3(x, y + 101, z), q.setFromAxisAngle(up, -d - 0.5), new THREE.Vector3(48, 30, 1))); im.setColorAt(k, tints[k % tints.length]); }); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(T[0].x, T[0].h + 90, T[0].y), 900); im.frustumCulled = true; scene.add(still(im)); } }
+  if (deco.pos.length) { const list = deco.spread(flat, 1000); scene.add(...list); for (const o of list) { o.geometry.computeBoundingSphere(); small.push(o); } } if (boards.pos.length) scene.add(...boards.spread(night ? shines('#f0f2ff') : flat, 2600));
+  if (night && !fog && ['beach', 'forest', 'candy', 'silverstone', 'canyon', 'funfair'].includes(map.theme)) { // fireflies
+    const flies = dots(380, () => { for (let k = 0; k < 20; k++) { const i = Math.floor(rnd()*N), e = at(i, (rnd() < 0.5 ? -1 : 1)*(T[i].wall + 30 + rnd()*260)), y = ground(e[0], e[2]); if (y > SEA + 6) return [e[0], y + 18 + rnd()*70, e[2]]; } return [0, -900, 0]; }, 11); flies.material.color.set(map.theme === 'candy' ? '#ff9fe0' : '#e6ff8a'); flies.material.map = gradient([[0, 1], [0.3, 0.9], [1, 0]]);
+    flies.material.onBeforeCompile = k => { k.uniforms.uT = TICK; k.vertexShader = 'uniform float uT;\n' + k.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed += vec3(sin(uT*0.7 + position.z)*22.0, sin(uT*1.1 + position.x)*12.0, cos(uT*0.6 + position.x)*22.0);').replace('gl_PointSize = size;', 'gl_PointSize = size*(0.35 + 0.65*abs(sin(uT*1.3 + position.x*0.7 + position.z)));'); }; }
+
   // ---- Coins, presents and items ----
-  const lit = night ? new THREE.MeshPhongMaterial({ vertexColors: true, color: '#6c6c6c', specular: '#111111', shininess: 30, emissive: '#262626' }) : shiny; // glows a little so it can be seen at night, but is dull enough not to bleach white in the headlights
+  const lit = night ? new THREE.MeshPhongMaterial({ vertexColors: true, color: '#9a9a9a', specular: '#111111', shininess: 30, emissive: '#343434' }) : shiny; // glows a little so it can be seen at night, but is dull enough not to bleach white in the headlights
   const many = (name, simple, max) => { const file = models.props[name], m = file ? bake([{ from: file }], white, lit) : simple.mesh(flat), im = new THREE.InstancedMesh(m.geometry, m.material, max); im.frustumCulled = false; scene.add(im); return im; };
   const one = f => { const b = new Batch(); f(b); return b; };
   const coins = many('coin', one(b => { b.add(tube, hex('#ffc400'), 0, 0, 0, { s: [15, 5, 15], rx: Math.PI/2 }); b.add(tube, hex('#ffe57a'), 0, 0, 0, { s: [10, 6.5, 10], rx: Math.PI/2 }); }), map.coins.length);
@@ -600,7 +674,10 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   const balls = many('ball-' + map.id, one(b => { for (let k = 0; k < 6; k++) b.add(new THREE.SphereGeometry(20, 3, 8, k*Math.PI/3, Math.PI/3), col.ball[k % 2 ? 3 : k/2]); }), 30);
   const pies = many('pie', one(b => { b.add(tube, hex('#d9a35b'), 0, 0, 0, { s: [24, 10, 24] }); b.add(blob, hex('#fff6e0'), 0, 7, 0, { s: [20, 11, 20] }); b.add(ball, hex('#e53935'), 0, 19, 0, { s: [6, 6, 6] }); for (const s of [-1, 1]) b.add(box, white, 0, 8, s*32, { s: [18, 3, 26], rx: s*0.4 }); }), 10);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), hide = new THREE.Matrix4().makeScale(0, 0, 0), ONE = new THREE.Vector3(1, 1, 1), V3 = new THREE.Vector3();
-  const lay = (im, list, up, spin, off) => { if (!off) { im.most = im.most || im.count; im.count = Math.min(im.most, list.length); } for (let i = 0; i < im.count; i++) { const o = list[i]; if (!o || off && off.has(i)) im.setMatrixAt(i, hide); else { const p = Array.isArray(o) ? o : [o.x, o.y, o.h]; im.setMatrixAt(i, M.compose(V3.set(p[0], p[2] + up, p[1]), Q.setFromAxisAngle(UP, spin + i*0.5), ONE)); } } im.instanceMatrix.needsUpdate = true; };
+  let watch = []; // where the people are. Coins and items far from everyone are left out
+  const lay = (im, list, up, spin, off) => { im.most = im.most === undefined ? im.count : im.most; let n = 0;
+    for (let i = 0; i < list.length && n < im.most; i++) { const o = list[i]; if (off && off.has(i)) continue; const p = Array.isArray(o) ? o : [o.x, o.y, o.h]; if (watch.length && !watch.some(k => Math.abs(k.x - p[0]) < 2600 && Math.abs(k.y - p[1]) < 2600)) continue; im.setMatrixAt(n++, M.compose(V3.set(p[0], p[2] + up, p[1]), Q.setFromAxisAngle(UP, spin + i*0.5), ONE)); }
+    im.count = n; im.visible = n > 0; if (n) im.instanceMatrix.needsUpdate = true; };
 
   // ---- Moving hazards. A Blender file called hazard-<name>.glb is used if there is one, then the nearest item or scenery model, then a simple shape. ----
   const LOOKS = { boulder: 'ball-canyon', rockfall: 'ball-canyon', beachball: 'ball-beach', gobstopper: 'ball-candy', lollipop: 'ball-candy', snowball: 'ball-christmas', meteor: 'ball-space', gumdrop: 'gumdrop', snowfigure: 'snow-figure', bauble: 'giant-bauble', bouncer: 'ball-beach' };
@@ -646,15 +723,15 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   }
 
   // ---- Karts ----
-  const karts = new Map();
-  // Night: a few real lights are lent to the karts nearest whoever is looking, and every kart has a faint beam
-  const spots = night ? Array.from({ length: 4 }, () => { const l = new THREE.SpotLight('#ffeebd', 3, 1300, 0.42, 0.55, 1); scene.add(l, l.target); return l; }) : [];
+  const karts = new Map(); karts.made = 0;
+  // Night: two real lights are lent to whoever is looking and to the kart nearest them, and every kart has a faint beam
+  const spots = night ? Array.from({ length: 2 }, () => { const l = new THREE.SpotLight('#ffedc4', 1, 1700, 0.62, 1, 1); scene.add(l, l.target); return l; }) : [];
   const BEAM = new THREE.ConeGeometry(74, 330, 18, 1, true); BEAM.rotateZ(Math.PI/2); BEAM.translate(165, 0, 0); BEAM.scale(1, 0.24, 1); const BEAM_LIGHT = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, vertexShader: 'varying float d; void main(){ d = position.x/330.0; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: 'varying float d; void main(){ gl_FragColor = vec4(1.0,0.95,0.75, 0.2*pow(1.0-d,1.5)); }' });
-  function shine(p, k) { // the lights sit higher than real headlights, so the road catches them
-    const near = [...karts.values()].filter(o => o !== k).map(o => { const dx = o.x - k.x, dz = o.z - k.z; return [Math.hypot(dx, dz) + (dx*Math.cos(k.a) + dz*Math.sin(k.a) < -60 ? 900 : 0), o]; }).sort((a, b) => a[0] - b[0]);
-    [k, ...near.slice(0, spots.length - 1).map(n => n[1])].forEach((o, i) => { const l = spots[i], a = o.a + (o.slide || 0); l.position.set(o.x + Math.cos(a)*24, o.y + 105, o.z + Math.sin(a)*24); l.target.position.set(o.x + Math.cos(a)*330, o.y - 10, o.z + Math.sin(a)*330); l.target.updateMatrixWorld(); l.intensity = i ? 2.2 : 3.2; });
-    for (let i = near.length + 1; i < spots.length; i++) spots[i].intensity = 0;
+  function shine(p, k) { // the lights sit high and behind real headlights, so they fall on the kart itself and the road just in front as well as far ahead
+    let near = null, best = 900; for (const o of karts.values()) if (o !== k) { const dx = o.x - k.x, dz = o.z - k.z, d = Math.hypot(dx, dz); if (d < best && dx*Math.cos(k.a) + dz*Math.sin(k.a) > -60) { best = d; near = o; } }
+    [k, near].forEach((o, i) => { const l = spots[i]; if (!o) { l.intensity = 0; return; } const a = o.a + (o.slide || 0), c = Math.cos(a), n = Math.sin(a); l.position.set(o.x - c*150, o.y + 210, o.z - n*150); l.target.position.set(o.x + c*430, o.y - 10, o.z + n*430); l.target.updateMatrixWorld(); l.intensity = i ? 0.35*(1 - best/900) : 0.85; });
   }
+  const LAMPS = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
   function makeKart(p) {
     const c = hex(p.colour), dark = mixC(c, C(0,0,0), 0.35), b = new Batch(), black = hex('#22262b'), skin = hex('#ffd2a6');
     const model = models.kart, char = models.chars[p.driver] || null;
@@ -675,8 +752,8 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     const flames = [-7, 7].map(z => { const m = new THREE.Mesh(cone, glow('#ff9800')); m.rotation.z = Math.PI/2; m.position.set(model ? -50 : -42, 13, z); body.add(m); return m; });
     const sparks = [-20, 20].map(z => { const m = new THREE.Mesh(ball, glow('#ffffff')); m.position.set(-28, 5, z); body.add(m); return m; });
     if (night) { // headlights you can see, and red lights at the back
-      for (const s of [-10, 10]) { const lamp = new THREE.Mesh(ball, glow('#fff7d0')), back = new THREE.Mesh(ball, glow('#ff3b30')); lamp.position.set(model ? 38 : 30, 15, s); lamp.scale.setScalar(4); back.position.set(model ? -40 : -31, 18, s*1.3); back.scale.set(2, 3, 4); lamp.material.opacity = back.material.opacity = 1; body.add(lamp, back); }
-      const beam = new THREE.Mesh(BEAM, BEAM_LIGHT); beam.position.set(36, 13, 0); root.add(beam);
+      body.add(one(b => { for (const s of [-10, 10]) { b.add(ball, hex('#fff7d0'), model ? 38 : 30, 15, s, { s: [4, 4, 4] }); b.add(ball, hex('#ff3b30'), model ? -40 : -31, 18, s*1.3, { s: [2, 3, 4] }); } }).mesh(LAMPS)); // all four in one shape
+      const beam = new THREE.Mesh(BEAM, BEAM_LIGHT); root.beam = beam; beam.position.set(36, 13, 0); root.add(beam);
     }
     const shield = new THREE.Mesh(blob, new THREE.MeshLambertMaterial({ color: '#7fe3ff', transparent: true, opacity: 0.35, depthWrite: false })); shield.scale.set(42, 40, 42); shield.position.y = 24; root.add(shield);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); shadow.rotation.x = -Math.PI/2; scene.add(shadow);
@@ -703,15 +780,39 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     for (const f of flashes) { f.left -= dt; f.visible = f.left > 0; if (f.visible) { for (const k of f.go) { f.spot[0] += Math.cos(k.a)*k.v*dt/f.go.length; f.spot[2] += Math.sin(k.a)*k.v*dt/f.go.length; } const t = 1 - f.left/0.2, s = (20 + 32*f.power)*(0.5 + 0.7*Math.sqrt(t)); f.scale.set(s, s, 1); f.material.opacity = Math.min(1, 2.2*(1 - t)); } }
     for (const e of bits) { e.life -= dt; e.vy -= 620*dt; e.x += e.vx*dt; e.y += e.vy*dt; e.z += e.vz*dt; if (e.y < e.floor) { e.y = e.floor; e.vy *= -0.5; } }
     for (let i = bits.length - 1; i >= 0; i--) if (bits[i].life <= 0) bits.splice(i, 1);
-    for (let i = 0; i < BITS; i++) { const e = bits[i]; if (!e) { bitMesh.setMatrixAt(i, hide); continue; } const s = Math.min(1, e.life*4)*1.8, lean = Math.atan2(e.vy, 160); bitMesh.setMatrixAt(i, M.compose(V3.set(e.x, e.y, e.z), Q.setFromAxisAngle(UP, -e.d).multiply(TILT.setFromAxisAngle(AXIS, lean)), LONG.set(s*4.5, s, s))); bitMesh.setColorAt(i, e.c); }
+    bitMesh.count = bits.length; bitMesh.visible = bits.length > 0; if (!bits.length) return;
+    for (let i = 0; i < bits.length; i++) { const e = bits[i], s = Math.min(1, e.life*4)*1.8, lean = Math.atan2(e.vy, 160); bitMesh.setMatrixAt(i, M.compose(V3.set(e.x, e.y, e.z), Q.setFromAxisAngle(UP, -e.d).multiply(TILT.setFromAxisAngle(AXIS, lean)), LONG.set(s*4.5, s, s))); bitMesh.setColorAt(i, e.c); }
     bitMesh.instanceMatrix.needsUpdate = true; if (bitMesh.instanceColor) bitMesh.instanceColor.needsUpdate = true;
+  }
+  // ---- Smoke from drifting, dust on rough roads, splashes in the water, and fireworks for everyone who finishes ----
+  const pool = (n, geo, look) => { const im = new THREE.InstancedMesh(geo, look, n); im.frustumCulled = false; im.max = n; im.list = []; for (let i = 0; i < n; i++) { im.setMatrixAt(i, hide); im.setColorAt(i, white); } im.count = 0; scene.add(im); return im; };
+  const smoke = pool(200, ball, new THREE.MeshLambertMaterial({ emissive: night ? '#2c3452' : '#3c3c3c' })), bangs = pool(320, ball, new THREE.MeshBasicMaterial({ fog: false })), SMOKE = ['#f4f6fa', '#bfeeff', '#ffd6a0'].map(hex), FIRE = hex('#ffc46a'), DROP = hex(map.theme === 'candy' ? '#8a5230' : '#e4f7ff'), DUST = mixC(dirt[0], white, 0.3), SPARKLE = ['#ff5a7a', '#ffe04a', '#5fd3ff', '#8be36b', '#c78bff', '#ffffff'].map(hex);
+  const send1 = (im, e) => { if (im.list.length >= im.max) im.list.shift(); im.list.push(e); };
+  function flow(im, dt, size) { const L = im.list; for (let i = L.length - 1; i >= 0; i--) { const e = L[i]; e.t += dt/e.life; if (e.t >= 1) { L.splice(i, 1); continue; } const slow = Math.exp(-e.drag*dt); e.vx *= slow; e.vz *= slow; e.vy = e.vy*slow - e.fall*dt; e.x += e.vx*dt; e.y += e.vy*dt; e.z += e.vz*dt; }
+    im.count = L.length; im.visible = L.length > 0; if (!L.length) return; for (let i = 0; i < L.length; i++) { const e = L[i], s = e.size*size(e.t); im.setMatrixAt(i, M.makeScale(s, s, s).setPosition(e.x, e.y, e.z)); im.setColorAt(i, e.c); } im.instanceMatrix.needsUpdate = im.instanceColor.needsUpdate = true; }
+  function trails(dt) {
+    if (S.phase === 'race') for (const p of S.players) { const k = karts.get(p.colour); if (!watch.some(o => Math.abs(o.x - p.x) < 1500 && Math.abs(o.y - p.y) < 1500)) continue;
+      const a = k.a + (k.slide || 0), c = Math.cos(a), n = Math.sin(a), rough = !p.air && p.v > 120 && map.paths[p.path].track[p.idx].rough, bit = (colour, size, life, up = 24) => { const s = Math.random() < 0.5 ? -1 : 1; send1(smoke, { x: k.x - (c*26 + n*s*17)*k.size, y: k.y + 5, z: k.z - (n*26 - c*s*17)*k.size, vx: Math.cos(k.a)*p.v*0.3 + (Math.random() - 0.5)*50, vy: up + Math.random()*20, vz: Math.sin(k.a)*p.v*0.3 + (Math.random() - 0.5)*50, drag: 3, fall: 0, t: 0, life, size: size*k.size, c: colour }); };
+      k.puff = (k.puff || 0) + dt; if (k.puff > 0.045) { k.puff = 0; if (p.drift) bit(SMOKE[p.charge] || SMOKE[0], 8, 0.5); else if (rough) bit(DUST, 9, 0.6); else if (p.boost) bit(FIRE, 6, 0.3); }
+      if (k.flew && !p.air && !p.fall) for (let i = 0; i < 9; i++) bit(map.theme === 'christmas' ? white : SMOKE[0], 8, 0.45, 14); k.flew = p.air; // a puff on landing
+      if (!p.fall) k.wet = false; else if (!k.wet && solid && !canyon && !theme.flat && k.y < SEA + 14) { k.wet = true; for (let i = 0; i < 26; i++) { const d = Math.random()*6.28, v = 40 + Math.random()*110; send1(smoke, { x: k.x + Math.cos(d)*14, y: SEA + 4, z: k.z + Math.sin(d)*14, vx: Math.cos(d)*v, vy: 170 + Math.random()*190, vz: Math.sin(d)*v, drag: 0.4, fall: 520, t: 0, life: 0.9, size: 5 + Math.random()*5, c: DROP }); } } }
+    flow(smoke, dt, t => (0.6 + t*1.1)*(1 - t*t*t));
+  }
+  const cheers = new Map(); let nextBang = 0;
+  function bang(x, y, z, k = 1) { const c = SPARKLE[Math.floor(Math.random()*6)], d = Math.random() < 0.5 ? white : c; for (let i = 0; i < 34; i++) { const h = Math.random()*2 - 1, a = Math.random()*6.28, r = Math.sqrt(1 - h*h), v = (190 + Math.random()*50)*k; send1(bangs, { x, y, z, vx: Math.cos(a)*r*v, vy: h*v + 40, vz: Math.sin(a)*r*v, drag: 1.5, fall: 90, t: 0, life: 1 + Math.random()*0.5, size: 7*k, c: i % 3 ? c : d }); } }
+  function party(dt) {
+    if (S.phase === 'countdown' || S.phase === 'lobby') cheers.clear(); nextBang -= dt;
+    if (S.phase === 'race') for (const p of S.players) if (!p.bot && p.finished !== null && !cheers.has(p.colour)) cheers.set(p.colour, clock + 7);
+    if (nextBang <= 0) { nextBang = 0.42; if (S.phase === 'podium') { const b = T[mod(-5)], f = -(60 + Math.random()*160), o = (Math.random() - 0.5)*520; bang(b.x + Math.cos(b.d)*f - Math.sin(b.d)*o, b.h + 150 + Math.random()*70, b.y + Math.sin(b.d)*f + Math.cos(b.d)*o, 0.45); }
+      else for (const [c, until] of cheers) { const k = karts.get(c); if (!k || clock > until) continue; const f = 650 + Math.random()*350, o = (Math.random() - 0.5)*760; bang(k.x + Math.cos(k.a)*f - Math.sin(k.a)*o, k.y + 270 + Math.random()*170, k.z + Math.sin(k.a)*f + Math.cos(k.a)*o); } }
+    flow(bangs, dt, t => 1 - t*t);
   }
   let S = null, clock = 0;
   function update(state, dt) { // move everything on by one frame
     S = state; clock += dt;
     for (const [c, k] of karts) if (!S.players.some(p => p.colour === c && p.name === k.name && p.driver === k.driver && p.badge === k.badge)) { scene.remove(k.root, k.shadow, k.tag); karts.delete(c); }
     for (const p of S.players) {
-      let k = karts.get(p.colour); if (!k) { k = makeKart(p); k.name = p.name; k.driver = p.driver; k.badge = p.badge; karts.set(p.colour, k); }
+      let k = karts.get(p.colour); if (k && k.root.beam) k.root.beam.visible = true; if (!k) { k = makeKart(p); karts.made++; k.name = p.name; k.driver = p.driver; k.badge = p.badge; karts.set(p.colour, k); }
       const moving = S.phase === 'race';
       if (k.x === undefined || Math.hypot(k.x - p.x, k.z - p.y) > 350) { k.x = p.x; k.z = p.y; k.y = p.h; k.a = p.a; k.cam = null; }
       if (moving) { k.a += p.turn*dt; k.x += (Math.cos(p.a)*p.v + (p.kx || 0))*dt; k.z += (Math.sin(p.a)*p.v + (p.ky || 0))*dt; k.y += p.vh*dt; } // keep rolling between updates, then correct gently
@@ -728,7 +829,8 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
       k.shield.visible = p.shield; k.shield.rotation.y = clock*2;
       k.shadow.visible = p.g > -500; k.shadow.position.set(k.x, (p.air ? p.g : k.y) + 1.5, k.z); k.shadow.scale.setScalar(27*k.size * (p.air ? 0.8 : 1)); k.tag.position.set(k.x, k.y + 82*k.size, k.z);
     }
-    crashes(dt); moveHazards(S.hazards, dt); moveBarriers(S.gates, dt, clock);
+    watch = S.phase === 'lobby' ? [] : S.players.filter(p => !p.bot); TICK.value = clock;
+    trails(dt); party(dt); crashes(dt); moveHazards(S.hazards, dt); moveBarriers(S.gates, dt, clock);
     lay(coins, map.coins, 24, clock*3, new Set(S.coinsOff)); lay(gifts, map.boxes, 32 + Math.sin(clock*2)*4, clock*1.4, new Set(S.boxesOff));
     lay(slicks, S.slicks, 0, 0); lay(balls, S.balls, 6, clock*9); lay(pies, S.pies, 0, clock*6);
     for (const f of movers) f(clock, S, dt);
@@ -737,37 +839,16 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
   }
   const camera = new THREE.PerspectiveCamera(60, 1, 6, 9000), look = new THREE.Vector3();
   const place = (x, y, w, h) => { const top = canvas.height - y - h; renderer.setViewport(x, top, w, h); renderer.setScissor(x, top, w, h); }; // picture units from the top left, in canvas pixels
-  function draw(x, y, w, h, asMirror) { // a mirror is drawn into its own small picture, which has been chosen already
-    if (!asMirror) place(x, y, w, h);
-    camera.aspect = w/h; camera.updateProjectionMatrix(); dome.position.copy(camera.position); if (moon) moon.position.copy(camera.position).add(V3.set(2600, 1750, -2700)); if (stars) stars.position.copy(camera.position);
-    if (snow && !asMirror) { // the same flakes are wrapped around whoever is looking
-      const a = snow.geometry.attributes.position, c = camera.position, w = (v, m) => m + ((v - m) % SNOW + SNOW*1.5) % SNOW - SNOW/2;
-      for (let i = 0; i < flakes.length; i += 3) { a.array[i] = w(flakes[i] + Math.sin(clock + i)*12, c.x); a.array[i+1] = w(flakes[i+1] - clock*90, c.y); a.array[i+2] = w(flakes[i+2], c.z);
-        if (Math.hypot(a.array[i] - c.x, a.array[i+1] - c.y, a.array[i+2] - c.z) < 130) a.array[i+1] = -9999; } // none right in your face
-      a.needsUpdate = true;
-    }
+  function draw(x, y, w, h) {
+    place(x, y, w, h);
+    camera.aspect = w/h; camera.updateProjectionMatrix(); dome.position.copy(camera.position); if (day) day.position.copy(camera.position).add(V3.set(2300, 1500, 1700)); if (moon) moon.position.copy(camera.position).add(V3.set(2600, 1750, -2700)); if (stars) stars.position.copy(camera.position);
+    if (snow) snow.position.copy(camera.position);
     renderer.clear(); renderer.render(scene, camera);
   }
-  // The rear-view mirror: what is behind this person. Each one is drawn into a small picture of its own, then shown flipped left to right like a real
-  // mirror. fresh: draw it again. If not, the last one is shown, so that not every mirror has to be drawn in every frame. Call it straight after behind()
-  const mirrors = new Map(), glass = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, fog: false })), glassScene = new THREE.Scene(), glassCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  { const uv = glass.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); } glass.frustumCulled = false; glassScene.add(glass);
-  function mirrorView(p, x, y, w, h, fresh) {
-    if (!karts.has(p.colour) || w < 8) return; let m = mirrors.get(p.colour);
-    if (!m) { mirrors.set(p.colour, m = new THREE.WebGLRenderTarget(w, h, { samples: 4 })); fresh = true; } else if (m.width !== w || m.height !== h) { m.setSize(w, h); fresh = true; }
-    if (fresh) { renderer.setRenderTarget(m); lookBack(p, w, h); renderer.setRenderTarget(null); }
-    glass.material.map = m.texture; place(x, y, w, h); renderer.render(glassScene, glassCamera);
-  }
-  function lookBack(p, w, h) {
-    const k = karts.get(p.colour); if (k.cam === null) return; const big = 1 + (k.size - 1)*0.55, c = Math.cos(k.cam), s = Math.sin(k.cam);
-    const off = [k.root, k.shadow, snow, moon, coins, gifts, ...flashes].filter(o => o && o.visible); for (const o of karts.values()) if (o.tag.visible) off.push(o.tag); // names would read backwards
-    for (const o of off) o.visible = false;
-    const { near, far } = scene.fog, sky = [dome, stars].filter(o => o); // it only shows what is close, which keeps the picture smooth: everything fades out sooner and the sky is pulled in
-    scene.fog.near = Math.min(near, 420); scene.fog.far = Math.min(far, 1050); camera.far = 1150; for (const o of sky) o.scale.setScalar(0.22);
-    camera.fov = 24; camera.position.set(k.x - c*8, k.cy + 66*big, k.z - s*8); camera.lookAt(look.set(k.x - c*300, k.cy + 22*big, k.z - s*300)); draw(0, 0, w, h, true);
-    scene.fog.near = near; scene.fog.far = far; camera.far = 9000; for (const o of sky) o.scale.setScalar(1);
-    for (const o of off) o.visible = true;
-  }
+  let sight = 4600, known = 0; // sight: how far away little things are drawn
+  const see = far => { sight = far; };
+  // Draws everything there is once, in a tiny corner. Otherwise the graphics card gets each thing ready the first time it comes into view, and the race stutters
+  function warm() { const back = []; scene.traverse(o => { back.push([o, o.visible, o.frustumCulled, o.count]); o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !o.count) o.count = 1; }); camera.position.set(W/2, 900, H/2); camera.lookAt(W/2, 0, H/2 - 900); draw(0, 0, 4, 4); for (const [o, v, f, c] of back) { o.visible = v; o.frustumCulled = f; if (o.isInstancedMesh) o.count = c; } }
   function behind(p, x, y, w, h, dt) {
     const k = karts.get(p.colour); if (!k) return;
     const tall = w/h < 1.2, big = 1 + (k.size - 1)*0.55, dist = (tall ? 165 : 140)*big, ease = 1 - Math.exp(-7*dt);
@@ -784,7 +865,8 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     const hid = hazards.filter(z => { const dx = z.root.position.x - k.x, dz = z.root.position.z - k.z, ahead = dx*Math.cos(k.cam) + dz*Math.sin(k.cam); return z.root.visible && ahead < -25 && ahead > -dist - 60 && Math.abs(dz*Math.cos(k.cam) - dx*Math.sin(k.cam)) < z.R + 45; }); // nor hazards you have just passed
     for (const z of hid) z.root.visible = false;
     if (night) shine(p, k);
-    draw(x, y, w, h); for (const z of hid) z.root.visible = true; for (const o of karts.values()) { o.root.visible = true; o.shadow.visible = o.ground; }
+    for (const o of small) { const b = o.geometry.boundingSphere, c = b.center; o.visible = Math.hypot(c.x - camera.position.x, c.z - camera.position.z) - b.radius < sight; }
+    draw(x, y, w, h); for (const o of small) o.visible = true; for (const z of hid) z.root.visible = true; for (const o of karts.values()) { o.root.visible = true; o.shadow.visible = o.ground; }
   }
   // ---- The podium, on the road just before the finish line. places is everyone in order; for teams, the winners come first ----
   let stage = null;
@@ -801,10 +883,11 @@ function createView(canvas, map, models = { chars: {}, props: {} }) {
     for (const k of karts.values()) k.root.visible = k.tag.visible = k.shadow.visible = false;
     places.forEach((p, i) => { const k = karts.get(p.colour); if (!k) return; const up = i < steps, [off, on, high] = up ? (winners ? [(i - (winners - 1)/2)*58, 0, 46] : [blocks[i][0], 0, blocks[i][2] + 2]) : [...(side[i - steps] || [0, 150]), 0];
       const hop = up && (winners || i === 0) ? Math.abs(Math.sin(clock*4 + i))*12 : 0, q = spot(off, on, high + hop);
-      k.root.visible = k.tag.visible = true; k.shield.visible = false; k.flames.forEach(f => f.visible = false); k.sparks.forEach(f => f.visible = false); k.root.scale.setScalar(1); k.body.rotation.set(0, 0, 0);
+      k.root.visible = k.tag.visible = true; k.shield.visible = false; if (k.root.beam) k.root.beam.visible = false; k.flames.forEach(f => f.visible = false); k.sparks.forEach(f => f.visible = false); k.root.scale.setScalar(1); k.body.rotation.set(0, 0, 0);
       k.root.position.set(...q); k.root.rotation.set(0, -(d + Math.PI) + Math.sin(clock*1.6 + i)*(up ? 0.35 : 0.12), 0); k.tag.position.set(q[0], base.h + high + 82, q[2]); k.tag.scale.set(62, 12.4, 1); });
+    if (night) { const from = spot(0, 420, 330); spots[0].position.set(...from); spots[0].target.position.set(...spot(0, 0, 30)); spots[0].target.updateMatrixWorld(); spots[0].intensity = 0.55; spots[1].intensity = 0; } // a stage light
     const sway = Math.sin(clock*0.35)*40, c = spot(sway, 330, 120), l = spot(0, 0, 58); camera.fov = 48; camera.position.set(...c); camera.lookAt(look.set(...l)); draw(x, y, w, h);
   }
   function orbit(x, y, w, h) { const a = clock*0.06, big = field && !fog, far = scene.fog.far; if (big) { scene.fog.far = 15000; camera.far = 20000; dome.scale.setScalar(3); } camera.fov = 50; camera.position.set(W/2 + Math.cos(a)*W*(big ? 0.42 : 0.48), big ? 3000 : 1150*map.zoom/3, H/2 + Math.sin(a)*H*(big ? 0.62 : 0.7)); camera.lookAt(look.set(W/2, 0, H/2)); draw(x, y, w, h); if (big) { scene.fog.far = far; camera.far = 9000; dome.scale.setScalar(1); } }
-  return { update, behind, mirrorView, orbit, podium, renderer, hearJets: f => { onJet = f; }, dispose: () => { renderer.dispose(); renderer.forceContextLoss(); }, size: (w, h) => renderer.setSize(w, h, false) };
+  return { update, behind, see, warm: () => { if (known !== karts.made) { known = karts.made; warm(); } }, orbit, podium, renderer, hearJets: f => { onJet = f; }, dispose: () => { renderer.dispose(); renderer.forceContextLoss(); }, size: (w, h) => renderer.setSize(w, h, false) };
 }

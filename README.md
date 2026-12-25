@@ -27,9 +27,16 @@ Your kart drives itself forward, so you only have to steer.
 | Use an item | Red button | Enter or E |
 | Brake | **Brake** | ↓ or S |
 
-**Kid mode** gives younger players easier steering, and they never fall off.
+**Steering help** is there for anyone who finds the steering hard. Each person picks their own:
 
-On the big screen, M turns the sound off and F shows the frame rate.
+- **Off:** you do all the steering.
+- **Some:** the kart leans into bends a little and stays on the road more easily.
+- **Lots:** the kart takes the bends by itself and never falls off. You choose your side of the road, and which way to go at a fork.
+
+More help means a lower top speed, so it isn't an unfair advantage.
+
+On the big screen, M turns the sound off and F shows the frame rate. If a computer or TV can't
+keep up, the game makes the picture slightly softer by itself to stay smooth.
 
 ## What's in it
 

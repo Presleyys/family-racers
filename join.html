@@ -13,6 +13,8 @@ button{border:0;border-radius:18px;font-weight:800;color:#fff;background:#2e7d32
 #menu button{font-size:20px;padding:13px 18px;width:min(340px,92%);background:#0d2a4acc}
 #menu #me{display:flex;align-items:center;justify-content:center;gap:14px;padding:8px 18px}
 #me img,#me b{width:84px;height:84px;line-height:84px;font-size:52px}
+#ask small,#help small{display:block;font-size:14px;font-weight:600;opacity:.9;margin-top:2px}
+#ask{font-size:20px;width:min(340px,92%);padding:12px;background:#37536f}
 #looks{display:flex;gap:10px;width:min(340px,92%)}
 #menu #looks button{flex:1;width:auto;padding:13px 6px;font-size:18px}
 #award{width:min(340px,92%);background:#0d2a4acc;border-radius:18px;padding:16px;text-align:center;font-size:20px}
@@ -43,16 +45,19 @@ button{border:0;border-radius:18px;font-weight:800;color:#fff;background:#2e7d32
 #steer.on #knob{background:#ffe082}
 #brake{grid-column:1/3}
 #item{background:#c62828!important}
+#menu,#menu button{touch-action:pan-y}
+@media (orientation:portrait){#menu{justify-content:flex-start}#menu:before,#menu:after{content:'';margin:auto}} /* centred, but never cut off at the top */
+@media (orientation:portrait) and (max-height:660px){#menu{gap:7px;padding:0 10px}#menu button{padding:9px 18px;font-size:18px}#me img,#me b{width:52px;height:52px;line-height:52px;font-size:36px}#menu #me{padding:2px 18px}#menu #looks button{padding:9px 6px;font-size:17px}#menu #start{font-size:22px}#help small{font-size:13px;margin:0}}
 @media (orientation:landscape){#keys{grid-template-columns:1.2fr 1.2fr 1fr 1fr;grid-template-rows:.4fr 1fr}
   #steer{grid-column:1/3;grid-row:1/3}#brake{grid-column:3/5;grid-row:1}#item{grid-column:3;grid-row:2}#drift{grid-column:4;grid-row:2}
   #top{padding:6px;font-size:20px}#menu{flex-flow:row wrap;align-content:center}#menu button{width:min(300px,46%);padding:10px}#looks{width:min(300px,46%)}#menu #looks button{padding:10px 4px}#award{padding:6px}#award b{font-size:48px}#me img,#me b{width:56px;height:56px;line-height:56px;font-size:38px}#menu #me{padding:2px 14px}
   #grid{grid-template-columns:repeat(5,1fr)}#choose{padding:6px}#choose h2{margin:0 0 6px;font-size:20px}#choose>button{padding:6px;margin-top:6px}}
 [hidden]{display:none!important}
 </style></head><body>
-<div id="join"><h1>🏁 Family Racers</h1><input id="room" maxlength="6" placeholder="Room code" autocomplete="off" autocapitalize="characters" hidden><input id="name" maxlength="10" placeholder="Your name" autocomplete="off"><button id="ask">Kid mode: off</button><button id="go">Join</button><p id="msg"></p></div>
+<div id="join"><h1>🏁 Family Racers</h1><input id="room" maxlength="6" placeholder="Room code" autocomplete="off" autocapitalize="characters" hidden><input id="name" maxlength="10" placeholder="Your name" autocomplete="off"><button id="ask"></button><button id="go">Join</button><p id="msg"></p></div>
 <div id="pad" hidden>
   <div id="top"></div>
-  <div id="menu"><div id="award" hidden></div><button id="me"></button><button id="map"></button><button id="mode"></button><button id="teams"></button><div id="looks"><button id="mirror"></button><button id="night"></button></div><button id="swap"></button><button id="easy"></button><button id="buzz"></button><button id="start"></button></div>
+  <div id="menu"><div id="award" hidden></div><button id="me"></button><button id="map"></button><button id="mode"></button><button id="teams"></button><div id="looks"><button id="mirror"></button><button id="night"></button></div><button id="swap"></button><button id="help"></button><button id="buzz"></button><button id="start"></button></div>
   <div id="keys" hidden>
     <button id="brake">⏬ Brake</button><button id="item">—</button><button id="drift">Drift</button>
     <div id="steer"><span style="left:14px">◀</span><span style="right:14px">▶</span><div id="rail"><div id="knob"></div></div></div>
@@ -66,12 +71,13 @@ const store = (k, v) => { try { if (v === undefined) return localStorage.getItem
 const id = store('sleigh-id') || Math.random().toString(36).slice(2) + Date.now();
 store('sleigh-id', id);
 $('name').value = store('sleigh-name') || '';
-let ws, name = null, phase = 'lobby', easy = store('sleigh-easy') === '1';
-const showEasy = () => [$('ask'), $('easy')].forEach(b => { b.textContent = 'Kid mode: ' + (easy ? 'on ⭐' : 'off'); b.style.background = easy ? '#f9a825' : ''; });
-const flipEasy = () => { easy = !easy; store('sleigh-easy', easy ? '1' : '0'); showEasy(); send({ t: 'easy', on: easy }); };
+let ws, name = null, phase = 'lobby', help = Number(store('racer-help') || (store('sleigh-easy') === '1' ? 2 : 0)); // sleigh-easy: the old kid mode
+const HELP = [['off', 'You do all the steering', ''], ['some ⭐', 'Leans into bends a little for you', '#00838f'], ['lots ⭐⭐', 'Takes the bends, you choose your side', '#c56a00']];
+const showHelp = () => [$('ask'), $('help')].forEach(b => { b.textContent = 'Steering help: ' + HELP[help][0]; const more = document.createElement('small'); more.textContent = HELP[help][1]; b.appendChild(more); b.style.background = HELP[help][2]; });
+const nextHelp = () => { help = (help + 1) % 3; store('racer-help', String(help)); showHelp(); send({ t: 'help', level: help }); };
 const ICONS = { boost: '🚀 Boost', shield: '🛡️ Shield', giant: '💪 Giant', pie: '🥧 Pie', paint: '🎨 Paint' };
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
-const joining = () => ({ t: 'join', id, name, easy, driver: store('racer-driver') });
+const joining = () => ({ t: 'join', id, name, help, driver: store('racer-driver') });
 const input = { steer: 0, brake: false };
 let changed = false;
 const sendInput = () => { changed = false; send({ t: 'input', steer: input.steer, brake: input.brake }); };
@@ -136,7 +142,8 @@ function connect() {
       : m.finished !== null ? `🏁 Finished ${th(m.place)}!` : phase === 'countdown' ? (m.twist ? `🎲 ${m.twist[0]} ${m.twist[1]}!` : m.cup ? `Race ${m.cup.race} of ${m.cup.of}: ${m.map}` : 'Get ready…') : `Place ${m.place} · Lap ${m.lap}/${m.laps}`;
     if ($('keys').hidden === racing) { letGoSteer(); letGoBrake(); letGoDrift(); $('keys').hidden = !racing; $('menu').hidden = racing; }
     if (lobby) { showDrivers(); if (!chosen && drivers.length) { chosen = true; $('choose').hidden = false; } } else $('choose').hidden = true;
-    ['map', 'mode', 'teams', 'looks', 'easy'].forEach(k => { $(k).hidden = !lobby; }); $('buzz').hidden = !lobby || !navigator.vibrate; $('swap').hidden = !lobby || !m.teams; if (!lobby) $('me').hidden = true; else if (drivers.length) $('me').hidden = false;
+    ['map', 'mode', 'teams', 'looks'].forEach(k => { $(k).hidden = !lobby; }); $('help').hidden = !lobby && phase !== 'results'; // can also be changed between Grand Prix races
+    $('buzz').hidden = !lobby || !navigator.vibrate; $('swap').hidden = !lobby || !m.teams; if (!lobby) $('me').hidden = true; else if (drivers.length) $('me').hidden = false;
     $('map').textContent = m.map + ' ▸'; $('mode').textContent = { single: '🏁 Single race', short: '🏆 Grand Prix: 3 maps', full: '🏆 Grand Prix: 5 maps', mystery: '🎲 Mystery race' }[m.mode] + ' ▸'; if (m.mode === 'mystery') $('map').hidden = $('looks').hidden = true;
     [['mirror', '🪞 Mirror', m.mirror], ['night', '🌙 Night', m.night]].forEach(l => { $(l[0]).textContent = l[1] + (l[2] ? ': on' : ': off'); $(l[0]).style.background = l[2] ? '#3949ab' : ''; });
     $('award').hidden = !m.award; if (m.award && $('award').title !== m.award.title) { $('award').title = m.award.title; $('award').textContent = ''; [['b', m.award.icon], ['strong', m.award.title], ['span', m.award.text]].forEach(l => { const e = document.createElement(l[0]); e.textContent = l[1]; $('award').appendChild(e); }); }
@@ -167,7 +174,7 @@ const nothing = () => {};
 press($('item'), () => send({ t: 'item' }), nothing, nothing);
 const letGoDrift = press($('drift'), () => send({ t: 'action', down: true }), nothing, () => send({ t: 'action', down: false }));
 $('map').onclick = () => send({ t: 'nextmap' });
-$('ask').onclick = $('easy').onclick = flipEasy; showEasy();
+$('ask').onclick = $('help').onclick = nextHelp; showHelp();
 const letGoBrake = press($('brake'), () => { input.brake = true; sendInput(); }, nothing, () => { input.brake = false; sendInput(); });
 
 // Steering: wherever the thumb lands is "straight on", and sliding REACH pixels either way is full lock.

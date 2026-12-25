@@ -10,15 +10,22 @@ const DRIFT_BOOST = [0.6, 1.4]; // seconds of drifting needed for the small and 
 const CATCH_UP = 0.16;    // extra speed for someone a long way behind the leader
 const COIN_SPEED = 0.008; // extra speed per coin, up to 10 coins
 const BUMP = 1;           // how hard karts bounce off each other (0 = they only push apart)
-// Kid mode: never falls, and gets a little help. Each player has their own switch
-const KID = {
-  follow: 0.9,            // how strongly the kart follows bends by itself (0 = not at all)
-  edges: 1.6,             // how much firmer the nudge back from the road edge is than for everyone else
-  grass: 0.78,            // speed off the road (everyone else gets 0.68)
-  hazard: 0.5,            // speed kept after touching a hazard (everyone else spins out)
-  spin: 0.75,             // seconds of spinning when hit by an item (everyone else gets 1.1)
-  speed: 0.965,            // top speed, so the help doesn't turn into an advantage for good drivers
-};
+// Steering help. Each person picks their own on their phone: 0 is off, 1 is some, 2 is lots
+const HELP = [
+  { follow: 0, edges: 1, speed: 1, grass: 0.68, spin: 1.1, weight: 1 },
+  { follow: 1.1, edges: 1.6, speed: 0.98, grass: 0.72, spin: 1.1, weight: 1 },
+  { lane: 0.42, gentle: true, edges: 1.6, speed: 0.88, grass: 0.78, spin: 0.75, weight: 1.5 },
+];
+// follow: how strongly the kart leans into bends by itself
+// lane:   the kart takes the bends by itself, and steering only moves it across the road, at most this steeply
+// edges:  how firm the nudge back from the road edge is
+// speed:  top speed, so the help isn't an advantage for good drivers
+// grass:  speed off the road
+// spin:   seconds of spinning when hit by an item
+// weight: how hard it is for others to push you
+// gentle: never falls, and trouble on the road is only a nudge that keeps half your speed
+const CHOOSE = 0.25;       // with lots of help, how far you steer towards another road to take it
+const helpLevel = v => v === true ? 2 : clamp(Math.round(Number(v)) || 0, 0, 2); // true comes from the old kid mode
 const POINTS = [10, 8, 6, 5, 4, 3, 2, 1]; // for 1st, 2nd, 3rd...
 const CUPS = { single: 1, short: 3, full: 5, mystery: 1 }; // how many maps each race type visits
 const TEAM_SIZE = 4;
@@ -73,17 +80,18 @@ class Game {
   }
 
   // ---- People and computer racers ----
-  addPlayer(id, name, bot, easy) {
+  addPlayer(id, name, bot, help) {
     if (this.players.length >= MAX_RACERS) { // real people take a computer racer's place
       if (bot || !this.removeBot()) return null;
     }
     if (!bot && this.players.filter(p => !p.bot).length >= MAX_PEOPLE) return null;
-    const p = { id, name, bot, easy: !!easy, colour: COLOURS.find(c => !this.players.some(q => q.colour === c)), input: {}, online: true, skill: 0.88 + Math.random()*0.09, points: 0, wins: 0, gained: 0 };
+    const p = { id, name, bot, help: helpLevel(help), colour: COLOURS.find(c => !this.players.some(q => q.colour === c)), input: {}, online: true, skill: 0.88 + Math.random()*0.09, points: 0, wins: 0, gained: 0 };
     p.team = this.smallerTeam(); p.driver = this.freeDriver();
     this.players.push(p); this.lineUp();
     return p;
   }
   addBot() { const name = BOTS.find(n => !this.players.some(p => p.name === n)); return this.addPlayer('bot-' + name, name, true); }
+  setHelp(p, level) { p.help = helpLevel(level); }
   removeBot() { const i = this.players.map(p => p.bot).lastIndexOf(true); if (i < 0) return false; this.players.splice(i, 1); this.lineUp(); return true; }
   removePlayer(p) { this.players = this.players.filter(q => q !== p); this.lineUp(); }
 
@@ -210,6 +218,10 @@ class Game {
     const q = other.track[other.mod(best)], here = p.path.track[p.idx], along = (p.x-q.x)*Math.cos(q.d) + (p.y-q.y)*Math.sin(q.d);
     if (must !== null && Math.abs(along) < 60) return go(other, other.mod(best - (along < 0 ? 1 : 0)));
     if (Math.abs(along) > 60 || Math.abs(q.h - here.h) > 30) return;
+    if (leaving && HELP[p.help].lane) { // with lots of help the thumb decides, not where the kart happens to be
+      if (p.steer*r.side*(p.path.id ? -1 : 1) > CHOOSE && Math.abs(-(p.x-q.x)*Math.sin(q.d) + (p.y-q.y)*Math.cos(q.d)) < q.wall) go(other, other.mod(best - (along < 0 ? 1 : 0)));
+      return;
+    }
     if (Math.abs(-(p.x-q.x)*Math.sin(q.d) + (p.y-q.y)*Math.cos(q.d)) - q.wall < Math.abs(p.off) - here.wall - 6) go(other, other.mod(best - (along < 0 ? 1 : 0)));
   }
   // Which road is shut at a fork with barriers (0 for the main one, or null if there are no barriers), and how long until it changes
@@ -250,7 +262,7 @@ class Game {
   hit(p, text, beatsShield) {
     if (p.giant > 0 || p.safe > 0 || p.fall > 0 || p.finished !== null) return false;
     if (p.shield > 0 && !beatsShield) { p.shield = 0; p.safe = 0.8; this.feel(p, 'shield'); this.notify(p, 'Shield saved you!'); return true; }
-    Object.assign(p, { spin: p.easy ? KID.spin : 1.1, safe: 2.6, shield: 0, boost: 0, drift: 0, charge: 0, v: p.v * 0.35 }); p.stats.spins++; this.feel(p, 'hit');
+    Object.assign(p, { spin: HELP[p.help].spin, safe: 2.6, shield: 0, boost: 0, drift: 0, charge: 0, v: p.v * 0.35 }); p.stats.spins++; this.feel(p, 'hit');
     this.dropCoins(p, 3); this.notify(p, text); return true;
   }
 
@@ -282,16 +294,22 @@ class Game {
   }
   charged(p) { return p.charge > DRIFT_BOOST[1] ? 2 : p.charge > DRIFT_BOOST[0] ? 1 : 0; }
   turnRate(p) {
-    const { track, mod } = p.path, { half, open, d } = track[p.idx], s = p.steer, free = open && Math.sign(p.off) === open; // free: another road joins on this side
+    const { track, mod } = p.path, { half, open, d } = track[p.idx], s = p.steer, help = HELP[p.help], free = open && Math.sign(p.off) === open; // free: another road joins on this side
     let turn = s * Math.abs(s)**0.6 * TURN;
+    if (help.lane && !p.drift) { // hold the bend, and point across the road by as much as they steer
+      const slope = clamp(Math.abs(p.off)/half, 0, 1.4), side = Math.sign(p.off), fork = open || track[mod(p.idx + 12)].open, stay = fork && s*fork < CHOOSE; // stay: not steering for the other road, so keep clear of it
+      const bend = angle(track[mod(p.idx + 3)].d - track[mod(p.idx - 1)].d) / (4*this.map.step) * p.v, near = s*side > 0 && !free ? clamp((slope - 0.3) / 0.5, 0, 1) : 0; // near an edge, steering towards it does less
+      let to = s*help.lane*(1 - near); if (stay) to -= fork*0.3*clamp((p.off*fork/half + 0.05) / 0.3, 0, 1); else if (!free) to -= side*0.3*clamp((slope - 0.8) / 0.4, 0, 1);
+      return (bend + clamp(angle(track[mod(p.idx + 1)].d + to - p.a), -0.8, 0.8)*4) * Math.min(1, Math.abs(p.v)/150) * (p.air ? 0.35 : 1);
+    }
     if (p.drift) { // a drift holds the bend by itself, and steering moves you to the inside or the outside of it
       const ahead = angle(track[mod(p.idx + 5)].d - p.a), bend = angle(track[mod(p.idx + 5)].d - track[mod(p.idx - 1)].d) / (6*this.map.step) * p.v;
       const near = s*p.off > 0 && !free ? clamp((Math.abs(p.off)/half - 0.25) / 0.6, 0, 1) : 0; // steering fades as it takes you towards an edge
       turn = bend + clamp(ahead, -0.6, 0.6)*DRIFT_HELP + s*TURN*0.45*(1 - 0.9*near);
     }
     const edge = free ? 0 : clamp((Math.abs(p.off)/half - 0.4) / 0.6, 0, 1), need = angle(d - Math.sign(p.off)*0.25*edge - p.a);
-    if (need*p.off < 0 && p.v > 0) turn += clamp(need, -0.6, 0.6) * EDGE_HELP * edge * (p.easy ? KID.edges : 1);
-    if (p.easy) turn += clamp(angle(track[mod(p.idx + 6)].d - p.a), -0.8, 0.8) * KID.follow * (1 - 0.6*Math.abs(s)); // follows bends a little by itself
+    if (need*p.off < 0 && p.v > 0) turn += clamp(need, -0.6, 0.6) * EDGE_HELP * edge * help.edges;
+    if (help.follow) turn += clamp(angle(track[mod(p.idx + 6)].d - p.a), -0.8, 0.8) * help.follow; // leans into bends a little by itself
     return turn * Math.min(1, Math.abs(p.v)/150) * (p.air ? 0.35 : 1);
   }
   drive(p, dt, leadProg) {
@@ -310,9 +328,9 @@ class Game {
     let max = TOP_SPEED * (p.bot ? p.skill : 1) * (1 + COIN_SPEED*p.coins) * (1 + CATCH_UP * clamp((leadProg - p.prog)*step/2000, 0, 1));
     const here = track[p.idx], grass = Math.abs(p.off) > half && !(here.open && Math.sign(p.off) === here.open);
     if (this.twist === 'turbo') max *= 1.16;
-    if (p.easy) max *= KID.speed;
+    max *= HELP[p.help].speed;
     if (grass && !p.air) p.stats.grass += dt;
-    if (grass && !p.air && p.giant <= 0) max *= p.easy ? KID.grass : 0.68;
+    if (grass && !p.air && p.giant <= 0) max *= HELP[p.help].grass;
     else if (here.rough && !p.air && p.giant <= 0) max *= here.rough; // bumpy shortcuts are slow, unless you boost
     if (p.giant > 0) max *= 1.08;
     if (p.bot && p.paint > 0) max *= 0.9;
@@ -348,9 +366,9 @@ class Game {
     }
     if (p.air) {
       p.vh -= gravity*dt; p.h += p.vh*dt;
-      const r = inGap && ramps.find(q => q.gap && mod(p.idx - q.lip) <= q.gap + 1), level = r ? track[mod(r.lip + r.gap + 1)].h : 0;
-      if (inGap && p.easy && p.h < level + 8) { p.h = level + 8; p.vh = 0; p.v = Math.max(p.v, 300); } // kid mode never falls
-      else if (p.easy && !inGap && p.h < g.h) { if (p.vh < -150) this.feel(p, 'land'); p.h = g.h; p.vh = 0; p.air = false; p.trick = false; }
+      const r = inGap && ramps.find(q => q.gap && mod(p.idx - q.lip) <= q.gap + 1), level = r ? track[mod(r.lip + r.gap + 1)].h : 0, gentle = HELP[p.help].gentle;
+      if (inGap && gentle && p.h < level + 8) { p.h = level + 8; p.vh = 0; p.v = Math.max(p.v, 300); } // the most helped never fall
+      else if (gentle && !inGap && p.h < g.h) { if (p.vh < -150) this.feel(p, 'land'); p.h = g.h; p.vh = 0; p.air = false; p.trick = false; }
       else if (inGap && p.h < level - 30 || !inGap && p.h < g.h - 30) { p.fall = 1.4; p.drift = 0; p.boost = 0; p.stats.falls++; p.hopped = null; this.feel(p, 'fall'); this.dropCoins(p, 3); this.notify(p, this.map.fallText); }
       else if (!inGap && p.h <= g.h && p.vh <= 0) {
         if (p.vh < -150) this.feel(p, p.trick ? 'trick' : 'land');
@@ -376,7 +394,7 @@ class Game {
   counts(p) { return !p.bot && !p.auto && !this.twist; } // not for computer racers, lost phones or mystery races
   setRecord(kind, p, time) {
     const r = { ...this.record() }, old = r[kind]; if (old && old.time <= time) return false;
-    r[kind] = { time, name: p.name, driver: p.driver, easy: p.easy }; this.records[this.recordKey()] = r; this.onRecord(this.records); return true;
+    r[kind] = { time, name: p.name, driver: p.driver, help: p.help }; this.records[this.recordKey()] = r; this.onRecord(this.records); return true;
   }
   lapDone(p, at) {
     const time = at - p.lapAt; p.lapsDone++; p.lapAt = at; p.bestLap = Math.min(p.bestLap ?? Infinity, time); if (!this.counts(p)) return;
@@ -420,7 +438,7 @@ class Game {
     for (const z of this.hazards) {
       if (!z.live || p.h > z.h + z.r*1.7 || p.h + 40 < z.h || Math.hypot(p.x - z.x, p.y - z.y) > z.r + 20) continue;
       const d = Math.hypot(p.x - z.x, p.y - z.y) || 1, push = 130; p.stats.dangers++;
-      if (p.easy) { p.v *= KID.hazard; p.safe = 1.6; this.feel(p, 'bump'); this.notify(p, 'Oops! Mind out!'); } else this.hit(p, HAZARDS[z.kind][1]); // kid mode only gets a nudge
+      if (HELP[p.help].gentle) { p.v *= 0.5; p.safe = 1.6; this.feel(p, 'bump'); this.notify(p, 'Oops! Mind out!'); } else this.hit(p, HAZARDS[z.kind][1]); // or only a nudge, with lots of help
       p.kx += (p.x - z.x)/d*push; p.ky += (p.y - z.y)/d*push; return;
     }
   }
@@ -472,8 +490,8 @@ class Game {
     if (!deep) return;
     if (a.giant > 0 && b.giant <= 0 && !this.mates(a, b)) this.hit(b, `${a.name} squashed you!`);
     if (b.giant > 0 && a.giant <= 0 && !this.mates(a, b)) this.hit(a, `${b.name} squashed you!`);
-    // Giants are hard to move, people who are spinning are easy to move, and kid mode is knocked about a little less
-    const weight = p => p.giant > 0 ? 5 : p.spin > 0 ? 0.6 : p.easy ? 1.5 : 1, wa = weight(b)/(weight(a) + weight(b)), wb = 1 - wa;
+    // Giants are hard to move, people who are spinning are easy to move, and people with lots of help are knocked about a little less
+    const weight = p => p.giant > 0 ? 5 : p.spin > 0 ? 0.6 : HELP[p.help].weight, wa = weight(b)/(weight(a) + weight(b)), wb = 1 - wa;
     const apart = Math.min(deep, 9); a.x -= nx*apart*wa; a.y -= ny*apart*wa; b.x += nx*apart*wb; b.y += ny*apart*wb;
 
     const speed = p => [Math.cos(p.a)*p.v + p.kx, Math.sin(p.a)*p.v + p.ky], [ax, ay] = speed(a), [bx, by] = speed(b), closing = (ax - bx)*nx + (ay - by)*ny;
@@ -549,7 +567,7 @@ class Game {
       gates: this.map.paths.filter(q => q.gate).map(q => { const [shut, left] = this.shut(q); return [q.id, shut, r(left), left < q.gate.warn]; }),
       hazards: this.hazards.map(z => [r(z.x), r(z.y), r(z.h), Math.round(z.turn*100)/100, Math.round(z.size*100)/100, Math.round(z.warn*100)/100, r(z.ground)]),
       mode: this.mode, teams: this.teams, cup: this.cup || (CUPS[this.mode] === 1 ? null : { maps: this.cupMaps(), race: -1 }),
-      players: this.players.map(p => ({ name: p.name, colour: p.colour, bot: p.bot, driver: p.driver, team: p.team, points: p.points, easy: p.easy, gone: !p.online, x: r(p.x), y: r(p.y), h: r(p.h), g: r(p.g), a: Math.round(p.a*1000)/1000, v: r(p.v), vh: r(p.vh), off: r(p.off), kx: r(p.kx), ky: r(p.ky), turn: r(p.turn),
+      players: this.players.map(p => ({ name: p.name, colour: p.colour, bot: p.bot, driver: p.driver, team: p.team, points: p.points, help: p.help, gone: !p.online, x: r(p.x), y: r(p.y), h: r(p.h), g: r(p.g), a: Math.round(p.a*1000)/1000, v: r(p.v), vh: r(p.vh), off: r(p.off), kx: r(p.kx), ky: r(p.ky), turn: r(p.turn),
         steer: r(p.steer), idx: p.idx, path: p.path.id, size: p.giant > 0 ? 2.2 : this.twist === 'giants' ? 1.6 : 1, used: p.used, uses: p.uses, best: p.bestLap, air: p.air, trick: p.trick, fall: p.fall > 0, drift: p.drift, charge: this.charged(p), boost: p.boost > 0, spin: r(p.spin), slip: p.slip > 0.3,
         coins: p.coins, note: p.note, notes: p.notes, item: p.item, roll: p.roll > 0, spare: p.spare, spareRoll: p.spareRoll > 0, shield: p.shield > 0, giant: p.giant > 0, paint: r(p.paint), warn: !!p.warn, finished: p.finished, place: p.place, lap: this.lap(p) })),
       boxesOff: taken(this.boxes), coinsOff: taken(this.coins), slicks: this.slicks.map(spot), balls: this.balls.map(spot), pies: this.pies.map(spot),
